@@ -113,21 +113,6 @@ function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64) || `item-${Date.now()}`;
 }
 
-// Staff Security & Session Expiration Constants
-// 20 minutes of inactivity will trigger an automatic security logout
-export const STAFF_SESSION_INACTIVITY_MS = 20 * 60 * 1000;
-// 8 hours absolute max duration before re-authentication is required
-export const STAFF_SESSION_MAX_LIFETIME_MS = 8 * 60 * 60 * 1000;
-
-export interface StaffSessionData {
-  uid: string;
-  email: string;
-  displayName: string;
-  role: 'college_admin';
-  loginTime: number;
-  lastActivity: number;
-}
-
 export default function AdminDashboard({
   user,
   isAdmin,
@@ -158,47 +143,26 @@ export default function AdminDashboard({
   const [staffEmail, setStaffEmail] = useState('');
   const [staffPassword, setStaffPassword] = useState('');
 
-  // Local persistent staff session for college administration with security auto-expiry
-  const [localStaffUser, setLocalStaffUser] = useState<StaffSessionData | null>(() => {
+  // Authorization strictly relies on real Firebase Auth.
+  // Purge any legacy client storage tokens to prevent client-side authorization bypass.
+  useEffect(() => {
     try {
-      // Purge any legacy indefinite localStorage tokens
       localStorage.removeItem('cbis_staff_session');
-
-      const saved = sessionStorage.getItem('cbis_staff_session');
-      if (!saved) return null;
-      const parsed = JSON.parse(saved);
-      const now = Date.now();
-
-      // Check if session has expired or is invalid
-      if (
-        !parsed ||
-        !parsed.loginTime ||
-        !parsed.lastActivity ||
-        now - parsed.lastActivity > STAFF_SESSION_INACTIVITY_MS ||
-        now - parsed.loginTime > STAFF_SESSION_MAX_LIFETIME_MS
-      ) {
-        sessionStorage.removeItem('cbis_staff_session');
-        return null;
-      }
-
-      return parsed as StaffSessionData;
+      sessionStorage.removeItem('cbis_staff_session');
+      localStorage.removeItem('cbis_staff_accounts');
+      localStorage.removeItem('cbis_offline_inquiries');
     } catch {
-      return null;
+      // ignore
     }
-  });
+  }, []);
 
-  const currentUser = user || (localStaffUser ? {
-    uid: localStaffUser.uid,
-    email: localStaffUser.email,
-    displayName: localStaffUser.displayName,
-  } as unknown as User : null);
-
-  const currentIsAdmin = Boolean(isAdmin || localStaffUser);
-  const currentRole = localStaffUser ? 'college_admin' : adminRole;
+  const currentUser = user;
+  const currentIsAdmin = Boolean(user && isAdmin);
+  const currentRole = adminRole;
 
   // Effective Super Admin check: either logged in with developer bootstrapped email or role is super_admin
   const isSuperAdmin = Boolean(
-    !localStaffUser && ((user && user.email === BOOTSTRAPPED_ADMIN_EMAIL) || adminRole === 'super_admin')
+    user && (user.email === BOOTSTRAPPED_ADMIN_EMAIL || adminRole === 'super_admin')
   );
 
   // Inquiries state
@@ -224,31 +188,11 @@ export default function AdminDashboard({
       return [];
     }
   });
-  const [adminUsers, setAdminUsers] = useState<AdminProfileItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('cbis_staff_accounts');
-      const parsed: AdminProfileItem[] = saved ? JSON.parse(saved) : [];
-      const map = new Map<string, AdminProfileItem>();
-      for (const def of DEFAULT_STAFF_ACCOUNTS) {
-        map.set(def.uid, def);
-      }
-      for (const item of parsed) {
-        if (item && item.uid && item.email !== BOOTSTRAPPED_ADMIN_EMAIL && item.role !== 'super_admin') {
-          map.set(item.uid, item);
-        }
-      }
-      return Array.from(map.values());
-    } catch {
-      return DEFAULT_STAFF_ACCOUNTS;
-    }
-  });
+  const [adminUsers, setAdminUsers] = useState<AdminProfileItem[]>(DEFAULT_STAFF_ACCOUNTS);
   const [editingStaffUid, setEditingStaffUid] = useState<string | null>(null);
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserName, setNewUserName] = useState('');
-  const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserActive, setNewUserActive] = useState(true);
-  const [showFormPassword, setShowFormPassword] = useState(false);
-  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   const [deletingStaffUid, setDeletingStaffUid] = useState<string | null>(null);
   const [userCreating, setUserCreating] = useState(false);
 
@@ -310,72 +254,6 @@ export default function AdminDashboard({
     setSettingsForm(siteSettings);
   }, [siteSettings]);
 
-  // Inactivity tracking & automatic session expiration watchdog for Staff Login
-  useEffect(() => {
-    if (!localStaffUser) return;
-
-    let lastRecordTime = Date.now();
-
-    const recordUserActivity = () => {
-      const now = Date.now();
-      // Throttle recording activity to once every 20 seconds
-      if (now - lastRecordTime > 20000) {
-        lastRecordTime = now;
-        setLocalStaffUser((prev) => {
-          if (!prev) return null;
-          const updated: StaffSessionData = { ...prev, lastActivity: now };
-          try {
-            sessionStorage.setItem('cbis_staff_session', JSON.stringify(updated));
-          } catch {
-            // ignore
-          }
-          return updated;
-        });
-      }
-    };
-
-    const activityEvents = ['mousedown', 'keydown', 'touchstart', 'scroll', 'click'];
-    activityEvents.forEach((evt) => {
-      window.addEventListener(evt, recordUserActivity, { passive: true });
-    });
-
-    // Check session validity every 10 seconds
-    const intervalTimer = window.setInterval(() => {
-      try {
-        const raw = sessionStorage.getItem('cbis_staff_session');
-        if (!raw) {
-          setLocalStaffUser(null);
-          return;
-        }
-        const data: StaffSessionData = JSON.parse(raw);
-        const now = Date.now();
-        const isIdleExpired = now - data.lastActivity > STAFF_SESSION_INACTIVITY_MS;
-        const isMaxExpired = now - data.loginTime > STAFF_SESSION_MAX_LIFETIME_MS;
-
-        if (isIdleExpired || isMaxExpired) {
-          sessionStorage.removeItem('cbis_staff_session');
-          localStorage.removeItem('cbis_staff_session');
-          setLocalStaffUser(null);
-          setStatusBanner({
-            type: 'error',
-            text: isIdleExpired
-              ? '🔒 Security Auto-Logout: Staff session expired due to 20 minutes of inactivity. Please sign in again.'
-              : '🔒 Security Auto-Logout: Maximum session duration reached (8 hours). Please sign in again.',
-          });
-        }
-      } catch {
-        setLocalStaffUser(null);
-      }
-    }, 10000);
-
-    return () => {
-      activityEvents.forEach((evt) => {
-        window.removeEventListener(evt, recordUserActivity);
-      });
-      clearInterval(intervalTimer);
-    };
-  }, [localStaffUser]);
-
   // Real-time listener for admission inquiries (merges Firestore + local fallback inquiries)
   useEffect(() => {
     if (!currentUser || !currentIsAdmin) {
@@ -410,53 +288,10 @@ export default function AdminDashboard({
     return () => unsub();
   }, [currentUser, currentIsAdmin]);
 
-  // Real-time listener for Registered Staff Administrators
+  // Real-time listener for Registered Staff Administrators from Firestore
   useEffect(() => {
-    const getLocalStaff = (): AdminProfileItem[] => {
-      try {
-        const saved = localStorage.getItem('cbis_staff_accounts');
-        return saved ? JSON.parse(saved) : [];
-      } catch {
-        return [];
-      }
-    };
-
-    const mergeStaffAccounts = (firestoreDocs: AdminProfileItem[]): AdminProfileItem[] => {
-      const map = new Map<string, AdminProfileItem>();
-      for (const def of DEFAULT_STAFF_ACCOUNTS) {
-        map.set(def.uid, def);
-      }
-      for (const loc of getLocalStaff()) {
-        if (loc && loc.uid && loc.email !== BOOTSTRAPPED_ADMIN_EMAIL && loc.role !== 'super_admin') {
-          map.set(loc.uid, {
-            ...map.get(loc.uid),
-            ...loc,
-          });
-        }
-      }
-      for (const fsDoc of firestoreDocs) {
-        if (fsDoc && fsDoc.uid && fsDoc.email !== BOOTSTRAPPED_ADMIN_EMAIL && fsDoc.role !== 'super_admin') {
-          const existing = map.get(fsDoc.uid);
-          map.set(fsDoc.uid, {
-            ...existing,
-            ...fsDoc,
-            userId: fsDoc.userId || existing?.userId || fsDoc.email.split('@')[0],
-            password: fsDoc.password || existing?.password,
-            isActive: fsDoc.isActive !== undefined ? fsDoc.isActive : (existing?.isActive ?? true),
-          });
-        }
-      }
-      const merged = Array.from(map.values());
-      try {
-        localStorage.setItem('cbis_staff_accounts', JSON.stringify(merged));
-      } catch {
-        // ignore
-      }
-      return merged;
-    };
-
     if (!currentUser || !isSuperAdmin) {
-      setAdminUsers(mergeStaffAccounts([]));
+      setAdminUsers(DEFAULT_STAFF_ACCOUNTS);
       return;
     }
 
@@ -464,15 +299,35 @@ export default function AdminDashboard({
     const unsub = onSnapshot(
       q,
       (snapshot) => {
-        const rows: AdminProfileItem[] = snapshot.docs.map((d) => ({
-          uid: d.id,
-          ...(d.data() as Omit<AdminProfileItem, 'uid'>),
-        }));
-        setAdminUsers(mergeStaffAccounts(rows));
+        const firestoreRows: AdminProfileItem[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            uid: d.id,
+            userId: data.userId || d.id,
+            email: data.email || '',
+            name: data.name || 'Staff Administrator',
+            isActive: data.isActive !== false,
+            role: data.role || 'college_admin',
+            createdAt: data.createdAt,
+            updatedAt: data.updatedAt,
+          };
+        });
+
+        // Merge defaults with firestore records
+        const map = new Map<string, AdminProfileItem>();
+        for (const def of DEFAULT_STAFF_ACCOUNTS) {
+          map.set(def.uid, def);
+        }
+        for (const r of firestoreRows) {
+          if (r.email !== BOOTSTRAPPED_ADMIN_EMAIL && r.role !== 'super_admin') {
+            map.set(r.uid, r);
+          }
+        }
+        setAdminUsers(Array.from(map.values()));
       },
       (error) => {
-        console.warn('Admins listener error (using local staff directory):', error);
-        setAdminUsers(mergeStaffAccounts([]));
+        console.warn('Admins listener error:', error);
+        setAdminUsers(DEFAULT_STAFF_ACCOUNTS);
       }
     );
     return () => unsub();
@@ -506,7 +361,7 @@ export default function AdminDashboard({
       adm.role !== 'super_admin'
   );
 
-  // College Staff User ID / Email & Password Login
+  // College Staff User ID / Email & Password Login with Firebase Authentication
   const handleStaffLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const rawInput = staffEmail.trim();
@@ -518,100 +373,45 @@ export default function AdminDashboard({
     }
 
     setAuthLoading(true);
-    const inputLower = rawInput.toLowerCase();
-
-    // Check against managed staff accounts (includes digambar_singh and any custom created accounts)
-    const matchedStaff = managedStaffList.find((acc) => {
-      const uidMatch = (acc.userId || '').toLowerCase() === inputLower;
-      const emailMatch = (acc.email || '').toLowerCase() === inputLower;
-      const prefixMatch = (acc.email || '').split('@')[0].toLowerCase() === inputLower;
-      return uidMatch || emailMatch || prefixMatch;
-    });
-
-    if (matchedStaff) {
-      if (matchedStaff.isActive === false) {
-        showMessage(
-          'error',
-          'This staff account is currently disabled by the Main Administrator.'
-        );
-        setAuthLoading(false);
-        return;
-      }
-
-      const expectedPwd = matchedStaff.password;
-      let pwdValid = false;
-
-      // 1. Direct password match if set by Super Admin in Firestore
-      if (expectedPwd && pwdInput === expectedPwd) {
-        pwdValid = true;
-      } else {
-        // 2. Validate against Firebase Auth directly
-        try {
-          await signInWithEmailAndPassword(auth, matchedStaff.email, pwdInput);
-          pwdValid = true;
-        } catch {
-          pwdValid = false;
-        }
-      }
-
-      if (pwdValid) {
-        const now = Date.now();
-        const staffSession: StaffSessionData = {
-          uid: matchedStaff.uid,
-          email: matchedStaff.email,
-          displayName: matchedStaff.name,
-          role: 'college_admin',
-          loginTime: now,
-          lastActivity: now,
-        };
-        setLocalStaffUser(staffSession);
-        try {
-          sessionStorage.setItem('cbis_staff_session', JSON.stringify(staffSession));
-          localStorage.removeItem('cbis_staff_session');
-        } catch {
-          // ignore
-        }
-        showMessage('success', `Welcome, ${matchedStaff.name}! Signed in (Session secured with 20m inactivity auto-lock).`);
-        setAuthLoading(false);
-        return;
-      } else {
-        if (!expectedPwd) {
-          showMessage(
-            'error',
-            'Password has not been set for this staff account yet. The School Administrator must set your password in the Staff & Roles panel.'
-          );
-        } else {
-          showMessage('error', 'Incorrect password for this Staff User ID. Please try again.');
-        }
-        setAuthLoading(false);
-        return;
-      }
+    let resolvedEmail = rawInput.toLowerCase();
+    if (!resolvedEmail.includes('@')) {
+      resolvedEmail = `${resolvedEmail.replace(/[^a-zA-Z0-9._-]/g, '_')}@crownbridge.edu.in`;
     }
 
-    // Standard Firebase Auth fallback for any external accounts
-    const emailToTry = rawInput.includes('@') ? rawInput : `${rawInput}@crownbridge.edu.in`;
     try {
-      await signInWithEmailAndPassword(auth, emailToTry, pwdInput);
-      showMessage('success', 'College Administration signed in successfully.');
-    } catch {
-      showMessage(
-        'error',
-        'Invalid Staff User ID or Password. Please verify your credentials.'
-      );
+      const cred = await signInWithEmailAndPassword(auth, resolvedEmail, pwdInput);
+      if (!cred.user.emailVerified && cred.user.email !== BOOTSTRAPPED_ADMIN_EMAIL) {
+        showMessage(
+          'error',
+          'Notice: Staff email address must be verified. Please check your inbox or ask the Master Administrator.'
+        );
+      } else {
+        showMessage('success', `College Administration authenticated successfully (${cred.user.email}).`);
+      }
+    } catch (err: unknown) {
+      const authErr = err as { code?: string; message?: string };
+      if (
+        authErr.code === 'auth/user-not-found' ||
+        authErr.code === 'auth/wrong-password' ||
+        authErr.code === 'auth/invalid-credential'
+      ) {
+        showMessage('error', 'Invalid Staff credentials. Please verify your Staff Email/User ID and password.');
+      } else if (authErr.code === 'auth/user-disabled') {
+        showMessage('error', 'This staff account has been disabled in Firebase Authentication.');
+      } else {
+        showMessage('error', authErr.message || 'Staff login failed. Please try again.');
+      }
     } finally {
       setAuthLoading(false);
     }
   };
 
   const handleLogout = async () => {
-    if (localStaffUser) {
-      setLocalStaffUser(null);
-      try {
-        sessionStorage.removeItem('cbis_staff_session');
-        localStorage.removeItem('cbis_staff_session');
-      } catch {
-        // ignore
-      }
+    try {
+      sessionStorage.removeItem('cbis_staff_session');
+      localStorage.removeItem('cbis_staff_session');
+    } catch {
+      // ignore
     }
     if (user) {
       await signOut(auth);
@@ -623,22 +423,18 @@ export default function AdminDashboard({
     setEditingStaffUid(null);
     setNewUserName('');
     setNewUserEmail('');
-    setNewUserPassword('');
     setNewUserActive(true);
-    setShowFormPassword(false);
   };
 
   const handleEditStaffSelect = (staff: AdminProfileItem) => {
     setEditingStaffUid(staff.uid);
     setNewUserName(staff.name);
     setNewUserEmail(staff.userId || staff.email);
-    setNewUserPassword(staff.password || '');
     setNewUserActive(staff.isActive !== false);
-    setShowFormPassword(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Super Admin: Create or Update a College Administration Staff Account (without logging out Super Admin!)
+  // Super Admin: Create or Update a College Administration Staff Account in Firestore
   const handleCreateCollegeAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSuperAdmin) {
@@ -647,10 +443,9 @@ export default function AdminDashboard({
     }
     const rawIdOrEmail = newUserEmail.trim();
     const name = newUserName.trim() || 'College Staff Administrator';
-    const pwd = newUserPassword.trim();
 
-    if (!rawIdOrEmail || !pwd || pwd.length < 4) {
-      showMessage('error', 'Please enter a valid Staff User ID (or Email) and a password of at least 4 characters.');
+    if (!rawIdOrEmail) {
+      showMessage('error', 'Please enter a valid Staff User ID or Email.');
       return;
     }
 
@@ -672,7 +467,6 @@ export default function AdminDashboard({
       userId: cleanUserId,
       email: normalizedEmail,
       name,
-      password: pwd,
       isActive: Boolean(newUserActive),
       role: 'college_admin',
       createdAt: new Date().toISOString(),
@@ -689,16 +483,10 @@ export default function AdminDashboard({
       }
     }
 
-    // Update local state & localStorage immediately
+    // Update local state immediately
     setAdminUsers((prev) => {
       const idx = prev.findIndex((u) => u.uid === targetUid);
-      const updated = idx >= 0 ? prev.map((u, i) => (i === idx ? staffRecord : u)) : [staffRecord, ...prev];
-      try {
-        localStorage.setItem('cbis_staff_accounts', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
+      return idx >= 0 ? prev.map((u, i) => (i === idx ? staffRecord : u)) : [staffRecord, ...prev];
     });
 
     try {
@@ -707,24 +495,20 @@ export default function AdminDashboard({
         userId: cleanUserId.slice(0, 80),
         email: normalizedEmail.slice(0, 120),
         name: name.slice(0, 100),
-        password: pwd.slice(0, 120),
         isActive: Boolean(newUserActive),
         role: 'college_admin',
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       showMessage(
         'success',
         editingStaffUid
-          ? `Updated staff credentials for "${name}" (User ID: ${cleanUserId}).`
-          : `Created staff account "${name}" (User ID: ${cleanUserId}).`
+          ? `Updated staff permissions for "${name}" (User ID: ${cleanUserId}).`
+          : `Created staff role profile for "${name}" (Email: ${normalizedEmail}). Note: Ensure the corresponding user is registered in Firebase Authentication Console.`
       );
-    } catch {
-      showMessage(
-        'success',
-        editingStaffUid
-          ? `Updated staff credentials for "${name}" (User ID: ${cleanUserId}).`
-          : `Created staff account "${name}" (User ID: ${cleanUserId}).`
-      );
+    } catch (err) {
+      console.error('Error saving staff profile:', err);
+      showMessage('error', 'Failed to save staff profile in Firestore.');
     } finally {
       setUserCreating(false);
       resetStaffForm();
@@ -734,42 +518,23 @@ export default function AdminDashboard({
   // Super Admin: Toggle Enable / Disable Staff Account
   const handleToggleStaffActive = async (staff: AdminProfileItem) => {
     if (!isSuperAdmin) return;
-    const nextActive = staff.isActive === false ? true : false;
+    const nextActive = staff.isActive === false;
     const updatedStaff: AdminProfileItem = { ...staff, isActive: nextActive };
 
-    setAdminUsers((prev) => {
-      const updated = prev.map((u) => (u.uid === staff.uid ? updatedStaff : u));
-      try {
-        localStorage.setItem('cbis_staff_accounts', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
+    setAdminUsers((prev) => prev.map((u) => (u.uid === staff.uid ? updatedStaff : u)));
 
     try {
-      await setDoc(
-        doc(db, 'admins', staff.uid),
-        {
-          uid: staff.uid,
-          userId: (staff.userId || staff.email.split('@')[0]).slice(0, 80),
-          email: staff.email.slice(0, 120),
-          name: staff.name.slice(0, 100),
-          ...(staff.password ? { password: staff.password.slice(0, 120) } : {}),
-          isActive: nextActive,
-          role: 'college_admin',
-          createdAt: serverTimestamp(),
-        }
-      );
+      await updateDoc(doc(db, 'admins', staff.uid), {
+        isActive: nextActive,
+        updatedAt: serverTimestamp(),
+      });
       showMessage(
         'success',
-        `Staff account "${staff.name}" is now ${nextActive ? 'ACTIVE (Login Enabled)' : 'DISABLED (Login Suspended)'}.`
+        `Staff account "${staff.name}" is now ${nextActive ? 'ACTIVE (Allowed)' : 'DISABLED (Suspended)'}.`
       );
-    } catch {
-      showMessage(
-        'success',
-        `Staff account "${staff.name}" is now ${nextActive ? 'ACTIVE (Login Enabled)' : 'DISABLED (Login Suspended)'}.`
-      );
+    } catch (err) {
+      console.error('Toggle active error:', err);
+      showMessage('error', 'Could not update staff active status.');
     }
   };
 
@@ -789,20 +554,13 @@ export default function AdminDashboard({
       }
       return updated;
     });
-    setAdminUsers((prev) => {
-      const updated = prev.filter((u) => u.uid !== adminId);
-      try {
-        localStorage.setItem('cbis_staff_accounts', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
+    setAdminUsers((prev) => prev.filter((u) => u.uid !== adminId));
     try {
       await deleteDoc(doc(db, 'admins', adminId));
-      showMessage('success', 'Staff account deleted and access revoked.');
-    } catch {
-      showMessage('success', 'Staff account deleted and access revoked.');
+      showMessage('success', 'Staff account deleted from Firestore.');
+    } catch (err) {
+      console.error('Delete staff doc error:', err);
+      showMessage('error', 'Could not delete staff document from Firestore.');
     }
   };
 
@@ -1892,12 +1650,6 @@ export default function AdminDashboard({
                 {isSuperAdmin ? 'Super Admin (Developer)' : 'College Administration'}
               </span>
             </div>
-            {localStaffUser && (
-              <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 font-medium">
-                <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-                <span>Auto-locks after 20m idle</span>
-              </div>
-            )}
           </div>
 
           {/* Navigation Tabs */}
@@ -2069,12 +1821,6 @@ export default function AdminDashboard({
                   {isSuperAdmin ? 'Super Administrator (Developer)' : 'College Administration'}
                 </strong>
               </span>
-              {localStaffUser && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
-                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                  <span>Session Protected · 20m Inactivity Lock</span>
-                </span>
-              )}
             </div>
           </div>
 
@@ -4047,29 +3793,14 @@ export default function AdminDashboard({
                       </p>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Passcode / Password *
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showFormPassword ? 'text' : 'password'}
-                          required
-                          minLength={4}
-                          value={newUserPassword}
-                          onChange={(e) => setNewUserPassword(e.target.value)}
-                          placeholder="Enter staff password"
-                          className="w-full px-3.5 py-2 pr-10 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none font-mono"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowFormPassword((prev) => !prev)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer p-1"
-                          title={showFormPassword ? 'Hide password' : 'Show password'}
-                        >
-                          {showFormPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
+                    <div className="p-3 bg-blue-50 rounded-xl border border-blue-200 text-[11px] text-blue-900 leading-relaxed space-y-1">
+                      <div className="flex items-center gap-1.5 font-bold text-blue-950">
+                        <Lock className="w-3.5 h-3.5 text-blue-700" />
+                        <span>Firebase Authentication Managed</span>
                       </div>
+                      <p>
+                        Passcodes are not stored in the database. Staff accounts authenticate through Firebase Authentication using their registered email and verified credentials.
+                      </p>
                     </div>
 
                     <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pt-1">
@@ -4141,7 +3872,6 @@ export default function AdminDashboard({
                     ) : (
                       managedStaffList.map((adm) => {
                         const displayUserId = adm.userId || adm.email.split('@')[0];
-                        const hasPassword = Boolean(adm.password);
                         const isEnabled = adm.isActive !== false;
 
                         return (
@@ -4178,18 +3908,11 @@ export default function AdminDashboard({
                                 </div>
 
                                 <div className="flex items-center gap-1.5">
-                                  <span className="text-slate-500">Password Status:</span>
-                                  {hasPassword ? (
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
-                                      <Key className="w-3 h-3 text-emerald-600" />
-                                      <span>Protected & Set in Cloud</span>
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">
-                                      <Lock className="w-3 h-3 text-amber-600" />
-                                      <span>Not Set (Click Edit / Reset)</span>
-                                    </span>
-                                  )}
+                                  <span className="text-slate-500">Authentication:</span>
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                                    <Key className="w-3 h-3 text-emerald-600" />
+                                    <span>Firebase Auth Managed</span>
+                                  </span>
                                 </div>
                               </div>
                             </div>
@@ -4200,10 +3923,10 @@ export default function AdminDashboard({
                                 type="button"
                                 onClick={() => handleEditStaffSelect(adm)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors cursor-pointer"
-                                title="Edit User ID or Reset Password"
+                                title="Edit Staff Profile"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
-                                <span>Edit / Set Password</span>
+                                <span>Edit Profile</span>
                               </button>
 
                               <button

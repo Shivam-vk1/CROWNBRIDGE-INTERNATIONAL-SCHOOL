@@ -104,7 +104,6 @@ export interface AdminProfileItem {
   userId?: string;
   email: string;
   name: string;
-  password?: string;
   isActive?: boolean;
   role: 'super_admin' | 'college_admin';
   createdAt?: unknown;

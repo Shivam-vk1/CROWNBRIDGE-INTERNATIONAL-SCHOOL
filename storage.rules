@@ -1,19 +1,44 @@
 rules_version = '2';
+
 service firebase.storage {
   match /b/{bucket}/o {
-    // Default deny
+    // 1. Default Deny All Paths
     match /{allPaths=**} {
       allow read, write: if false;
     }
 
-    // Public school documents and images (read-only for public, writes strictly restricted to verified administrators)
-    match /public/{allPaths=**} {
-      allow read: if true;
-      allow write: if request.auth != null && (
+    // 2. Authorization Helpers
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Verified Administrators: Developer or authorized school administrators
+    function isVerifiedAdmin() {
+      return isVerifiedUser() && (
         request.auth.token.email == 'shivamvk1090@gmail.com' ||
         request.auth.token.email == 'digambar_singh@crownbridge.edu.in' ||
         request.auth.token.email == 'staff@crownbridge.edu.in'
-      ) && request.resource.size < 10 * 1024 * 1024;
+      );
+    }
+
+    // Strict media validation: Non-empty, max 10MB, safe mime-types only
+    function isValidMediaUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('^(image/(jpeg|png|webp)|application/pdf)$');
+    }
+
+    // 3. Public Assets / Documents Bucket
+    // Read: Publicly readable for published school brochures and photos
+    // Write: Strictly restricted to verified school administrators with valid file types and sizes
+    match /public/{allPaths=**} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin() && isValidMediaUpload();
     }
   }
 }

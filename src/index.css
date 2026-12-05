@@ -2,19 +2,26 @@
 
 @layer base {
   :root {
-    --font-display: 'Cormorant Garamond', Georgia, serif;
+    --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --cb-canvas: #FBFDF9;
+    --cb-surface: #FFFFFF;
+    --cb-tint: #F1F7E9;
+    --cb-neutral: #F3F4F2;
+    --cb-obsidian: #111A14;
+    --cb-accent: #9BE14B;
+    --cb-green-text: #4A992D;
   }
 
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
-    color: #0B1F3A;
-    background-color: #FAF8F5;
+    color: #111A14;
+    background-color: #FBFDF9;
   }
 
-  h1, h2, .font-serif-display {
+  h1, h2, h3, .font-display {
     font-family: var(--font-display);
   }
 
