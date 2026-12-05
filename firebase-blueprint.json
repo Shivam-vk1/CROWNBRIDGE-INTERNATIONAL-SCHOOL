@@ -469,6 +469,13 @@
           "type": "string",
           "enum": ["new", "contacted", "enrolled", "archived"]
         },
+        "rateKey": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hash linking inquiry creation atomically to its server-enforced rate-limit bucket"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -488,9 +495,42 @@
         "email",
         "message",
         "status",
+        "rateKey",
         "createdAt",
         "updatedAt"
       ]
+    },
+    "InquiryRateLimit": {
+      "title": "InquiryRateLimit",
+      "description": "Server-enforced rate-limit bucket keyed by SHA-256 hash of normalized phone number.",
+      "type": "object",
+      "properties": {
+        "lastSubmittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["lastSubmittedAt"]
+    },
+    "GalleryItem": {
+      "title": "GalleryItem",
+      "description": "Campus life photo or carousel album.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Events", "Facilities", "Campus Life", "Sports", "Academic", "Celebrations"] },
+        "description": { "type": "string", "maxLength": 1000 },
+        "dateLabel": { "type": "string", "maxLength": 60 },
+        "type": { "type": "string", "enum": ["single", "group"] },
+        "imageUrl": { "type": "string", "maxLength": 2000000 },
+        "imageUrls": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "type", "imageUrl", "imageUrls", "isActive", "sortOrder", "authorUid", "createdAt", "updatedAt"]
     },
     "AdminProfile": {
       "title": "AdminProfile",
@@ -529,19 +569,19 @@
       "type": "object",
       "properties": {
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "classLevel": { "type": "string", "minLength": 1, "maxLength": 50 },
-        "subject": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "classLevel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
         "category": { "type": "string", "enum": ["NCERT Textbooks", "Worksheets & Practice", "CBSE Syllabus", "Sample Papers", "Digital Interactive", "General"] },
         "description": { "type": "string", "maxLength": 1000 },
-        "resourceUrl": { "type": "string", "maxLength": 1000 },
-        "officialSource": { "type": "string", "maxLength": 100 },
+        "resourceUrl": { "type": "string", "maxLength": 2000000 },
+        "officialSource": { "type": "string", "maxLength": 120 },
         "isActive": { "type": "boolean" },
         "sortOrder": { "type": "number" },
         "authorUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["title", "classLevel", "subject", "category", "resourceUrl", "isActive"]
+      "required": ["title", "classLevel", "subject", "category", "description", "resourceUrl", "officialSource", "isActive", "sortOrder", "authorUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -553,13 +593,17 @@
       "schema": { "$ref": "#/entities/DownloadItem" },
       "description": "Downloadable syllabus and forms managed by administrators."
     },
+    "/gallery/{galleryId}": {
+      "schema": { "$ref": "#/entities/GalleryItem" },
+      "description": "Public campus life gallery photos and carousel albums."
+    },
     "/learning_resources/{resourceId}": {
       "schema": { "$ref": "#/entities/LearningResource" },
       "description": "CBSE and NCERT textbooks, syllabus, and study resources managed by administrators."
     },
     "/results/{resultId}": {
       "schema": { "$ref": "#/entities/StudentResult" },
-      "description": "Publicly searchable student examination results managed by administrators."
+      "description": "Admin-restricted student examination results."
     },
     "/fees/{feeId}": {
       "schema": { "$ref": "#/entities/FeeStructure" },
@@ -569,9 +613,13 @@
       "schema": { "$ref": "#/entities/SiteSettings" },
       "description": "Configurable school website texts, banners, and contact settings."
     },
+    "/inquiry_rate_limits/{rateKey}": {
+      "schema": { "$ref": "#/entities/InquiryRateLimit" },
+      "description": "Server-enforced 5-minute cooldown buckets for admission inquiry anti-spam."
+    },
     "/inquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/AdmissionInquiry" },
-      "description": "Parent admission inquiries (public create, admin-only read/update/delete due to PII)."
+      "description": "Parent admission inquiries (atomic rate-limited public create, admin-only read/update/delete due to PII)."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminProfile" },

@@ -2,32 +2,41 @@
 
 @layer base {
   :root {
-    --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
-    --cb-canvas: #FBFDF9;
-    --cb-surface: #FFFFFF;
-    --cb-tint: #F1F7E9;
-    --cb-neutral: #F3F4F2;
-    --cb-obsidian: #111A14;
-    --cb-accent: #9BE14B;
-    --cb-green-text: #4A992D;
+    --font-display: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Crownbridge Luxury Brand Colour System */
+    --cb-forest: #10291D;
+    --cb-royal: #1C3B2A;
+    --cb-gold: #C5A46D;
+    --cb-ivory: #F7F6F0;
+    --cb-white: #FFFFFF;
+    --cb-charcoal: #252B27;
+    --cb-sage: #DCE6D8;
   }
 
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
-    color: #111A14;
-    background-color: #FBFDF9;
+    color: var(--cb-charcoal);
+    background-color: var(--cb-ivory);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
-  h1, h2, h3, .font-display {
+  body {
+    overflow-x: hidden;
+    background-color: var(--cb-ivory);
+    color: var(--cb-charcoal);
+  }
+
+  h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
-    font-family: var(--font-mono);
   }
 }
 

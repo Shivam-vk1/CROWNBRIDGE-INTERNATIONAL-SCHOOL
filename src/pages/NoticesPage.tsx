@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Bell, Calendar } from 'lucide-react';
+import { Bell, Calendar, Search } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
+import Reveal from '../components/Reveal';
 import { NoticeItem } from '../data/schoolData';
 
 interface NoticesPageProps {
@@ -32,7 +33,7 @@ export default function NoticesPage({ notices }: NoticesPageProps) {
   const priorityCount = notices.filter((n) => n.isImportant).length;
 
   return (
-    <div>
+    <div className="bg-[#F7F6F0]">
       <PageHeader
         breadcrumb="Official Notice Board"
         eyebrow="Real-Time Announcements"
@@ -50,19 +51,19 @@ export default function NoticesPage({ notices }: NoticesPageProps) {
         ]}
       />
 
-      <div className="py-10 sm:py-12 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto">
-        {/* Search & Filter Tabs */}
-        <div className="bg-white p-4 rounded-2xl border border-[#E6ECE2] mb-7 flex flex-col md:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2 overflow-x-auto w-full md:w-auto pb-1 md:pb-0">
+      <div className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto">
+        {/* Search & Filter Controls */}
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#DCE6D8] mb-8 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
             {NOTICE_CATEGORIES.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setNoticeFilter(cat)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                className={`px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer min-h-[38px] ${
                   noticeFilter === cat
-                    ? 'bg-[#111A14] text-white'
-                    : 'bg-[#F3F4F2] text-[#4B5550] hover:bg-[#E7ECE4]'
+                    ? 'bg-[#10291D] text-white'
+                    : 'bg-[#F7F6F0] text-[#252B27]/80 hover:bg-[#DCE6D8]/50 hover:text-[#10291D]'
                 }`}
               >
                 {cat}
@@ -70,25 +71,28 @@ export default function NoticesPage({ notices }: NoticesPageProps) {
             ))}
           </div>
 
-          <div className="w-full md:w-64">
+          <div className="relative w-full md:w-72">
+            <Search className="w-4 h-4 text-[#252B27]/50 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search notices..."
+              placeholder="Search circulars..."
               value={noticeSearch}
               onChange={(e) => setNoticeSearch(e.target.value)}
-              className="w-full px-3.5 py-2 text-xs bg-[#F5F6F4] border border-[#DCE3D8] rounded-xl text-[#111A14] placeholder-[#7B867F] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#9BE14B]"
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-[#F7F6F0] border border-[#DCE6D8] rounded-lg text-[#252B27] placeholder-[#6E7872] focus:bg-white focus:border-[#10291D] focus:outline-none focus:ring-2 focus:ring-[#C5A46D]/45"
             />
           </div>
         </div>
 
-        {/* Notices List */}
+        {/* Notices Feed */}
         {filteredNotices.length === 0 ? (
-          <div className="bg-white p-12 text-center rounded-2xl border border-[#E6ECE2]">
-            <Bell className="w-10 h-10 text-[#9DA9A1] mx-auto mb-3" />
-            <h3 className="text-lg font-display font-bold text-[#111A14]">
+          <div className="bg-white p-12 text-center rounded-2xl border border-[#DCE6D8]">
+            <div className="w-12 h-12 rounded-xl bg-[#F7F6F0] text-[#1C3B2A] flex items-center justify-center mx-auto mb-4">
+              <Bell className="w-6 h-6" />
+            </div>
+            <h3 className="text-lg font-display font-bold text-[#10291D]">
               {notices.length === 0 ? 'No Active Notices' : 'No matching notices found'}
             </h3>
-            <p className="text-xs text-[#647069] mt-1 max-w-md mx-auto">
+            <p className="text-sm text-[#252B27]/75 mt-2 max-w-md mx-auto leading-relaxed">
               {notices.length === 0
                 ? 'There are currently no active announcements published on the notice board. When the school administration publishes circulars, they will appear here in real time.'
                 : 'There are no notices matching your current filter. Try selecting "All" or clearing your search query.'}
@@ -100,7 +104,7 @@ export default function NoticesPage({ notices }: NoticesPageProps) {
                   setNoticeFilter('All');
                   setNoticeSearch('');
                 }}
-                className="mt-4 px-4 py-2 rounded-xl bg-[#111A14] text-white font-semibold text-xs cursor-pointer"
+                className="mt-5 px-5 py-2.5 rounded-lg bg-[#10291D] hover:bg-[#1C3B2A] text-white font-semibold text-xs cursor-pointer transition-colors"
               >
                 Reset Filter
               </button>
@@ -108,38 +112,43 @@ export default function NoticesPage({ notices }: NoticesPageProps) {
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredNotices.map((n) => (
-              <div
-                key={n.id}
-                className={`p-6 rounded-2xl border transition-colors ${
-                  n.isImportant
-                    ? 'bg-[#F1F7E9] border-[#B7DC8B]'
-                    : 'bg-white border-[#E6ECE2] hover:border-[#C5E0A5]'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 text-xs">
-                  <div className="flex items-center gap-2 font-semibold text-[#4A992D]">
-                    <span>{n.category}</span>
-                    {n.isImportant && (
-                      <>
-                        <span className="text-[#8E9B92]">·</span>
-                        <span className="text-[#111A14] uppercase tracking-wider text-[11px]">Priority</span>
-                      </>
-                    )}
+            {filteredNotices.map((n, idx) => (
+              <Reveal key={n.id} delay={idx * 0.04}>
+                <article
+                  className={`p-6 sm:p-7 rounded-2xl border transition-colors ${
+                    n.isImportant
+                      ? 'bg-white border-[#C5A46D] shadow-[0_8px_24px_rgba(16,41,29,0.05)]'
+                      : 'bg-white border-[#DCE6D8] hover:border-[#C5A46D]/70'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs">
+                    <div className="flex items-center gap-2 font-semibold">
+                      <span className="text-[#1C3B2A] uppercase tracking-[0.08em]">
+                        {n.category}
+                      </span>
+                      {n.isImportant && (
+                        <>
+                          <span aria-hidden="true" className="text-[#DCE6D8]">·</span>
+                          <span className="text-[#8E6F3E] uppercase tracking-[0.1em]">
+                            Priority Circular
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <span className="text-xs font-medium text-[#252B27]/65 inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-[#C5A46D]" />
+                      <span>{n.dateLabel}</span>
+                    </span>
                   </div>
-                  <span className="text-xs font-medium text-[#647069] flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5" />
-                    {n.dateLabel}
-                  </span>
-                </div>
 
-                <h3 className="text-lg font-display font-bold text-[#111A14] mb-1.5">
-                  {n.title}
-                </h3>
-                <p className="text-[#4B5550] text-sm leading-relaxed whitespace-pre-line">
-                  {n.content}
-                </p>
-              </div>
+                  <h3 className="text-lg sm:text-xl font-display font-bold text-[#10291D] mb-2 leading-snug">
+                    {n.title}
+                  </h3>
+                  <p className="text-[#252B27]/85 text-sm leading-[1.75] whitespace-pre-line">
+                    {n.content}
+                  </p>
+                </article>
+              </Reveal>
             ))}
           </div>
         )}

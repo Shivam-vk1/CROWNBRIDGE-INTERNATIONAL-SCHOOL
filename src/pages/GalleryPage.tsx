@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Camera } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import GalleryCardItem from '../components/GalleryCardItem';
+import Reveal from '../components/Reveal';
 import { GalleryItem, SiteSettingsData } from '../data/schoolData';
 
 interface GalleryPageProps {
@@ -22,6 +23,8 @@ const GALLERY_CATEGORIES: Array<'All' | GalleryItem['category']> = [
   'Celebrations',
 ];
 
+const MASONRY_ASPECTS = ['aspect-[4/3]', 'aspect-[4/5]', 'aspect-[16/10]'] as const;
+
 export default function GalleryPage({
   siteSettings,
   activeGallery,
@@ -38,7 +41,7 @@ export default function GalleryPage({
   const groupCarouselsCount = activeGallery.filter((g) => g.type === 'group').length;
 
   return (
-    <div>
+    <div className="bg-[#F7F6F0]">
       <PageHeader
         breadcrumb="Gallery & Campus Life"
         eyebrow={`Visual Archives · Session ${siteSettings.academicSession}`}
@@ -54,35 +57,35 @@ export default function GalleryPage({
         }
       />
 
-      <div className="py-10 sm:py-12 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto">
+      <div className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto">
         {siteSettings.campusLifeActive === false ? (
-          <div className="bg-white rounded-3xl p-10 md:p-14 border border-[#E6ECE2] text-center max-w-2xl mx-auto space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-[#EEF7E4] text-[#4A992D] flex items-center justify-center mx-auto">
+          <div className="bg-white rounded-2xl p-10 md:p-14 border border-[#DCE6D8] text-center max-w-2xl mx-auto space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-[#10291D] text-[#C5A46D] flex items-center justify-center mx-auto">
               <Camera className="w-7 h-7" />
             </div>
-            <h2 className="text-2xl font-display font-bold text-[#111A14]">
+            <h2 className="text-2xl font-display font-bold text-[#10291D]">
               Campus Life Gallery Under Scheduled Update
             </h2>
-            <p className="text-sm text-[#4B5550] leading-relaxed">
+            <p className="text-sm text-[#252B27]/80 leading-relaxed">
               The visual gallery is temporarily paused by the school administration for new session event archives. You can still explore our academics, campus facilities, or contact our admissions desk.
             </p>
             <div className="pt-3 flex flex-wrap justify-center gap-3">
               <Link
                 to="/facilities"
-                className="px-5 py-2.5 rounded-xl bg-[#111A14] hover:bg-[#1E2E24] text-white font-semibold text-xs transition-colors"
+                className="px-5 py-2.5 rounded-lg bg-[#10291D] hover:bg-[#1C3B2A] text-white font-semibold text-xs transition-colors"
               >
                 View Campus Facilities
               </Link>
               <Link
                 to="/"
-                className="px-5 py-2.5 rounded-xl bg-[#F3F4F2] hover:bg-[#E7EBE4] text-[#111A14] font-semibold text-xs transition-colors"
+                className="px-5 py-2.5 rounded-lg bg-[#F7F6F0] hover:bg-[#DCE6D8]/60 text-[#10291D] border border-[#DCE6D8] font-semibold text-xs transition-colors"
               >
                 Back to Home
               </Link>
               {isAdmin && (
                 <Link
                   to="/admin"
-                  className="px-4 py-2.5 rounded-xl bg-[#9BE14B] hover:bg-[#8CD63B] text-[#111A14] font-semibold text-xs transition-colors"
+                  className="px-5 py-2.5 rounded-lg bg-[#C5A46D] hover:bg-[#B8955C] text-[#10291D] font-semibold text-xs transition-colors"
                 >
                   Admin: Turn ON Section
                 </Link>
@@ -91,18 +94,18 @@ export default function GalleryPage({
           </div>
         ) : (
           <>
-            {/* Filter Bar */}
-            <div className="bg-white p-4 rounded-2xl border border-[#E6ECE2] mb-8 flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
+            {/* Segmented Filter Bar */}
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#DCE6D8] mb-10 flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
                 {GALLERY_CATEGORIES.map((cat) => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setGalleryFilter(cat)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    className={`px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[38px] ${
                       galleryFilter === cat
-                        ? 'bg-[#111A14] text-white'
-                        : 'bg-[#F3F4F2] text-[#4B5550] hover:bg-[#E7ECE4] hover:text-[#111A14]'
+                        ? 'bg-[#10291D] text-white'
+                        : 'bg-[#F7F6F0] text-[#252B27]/80 hover:bg-[#DCE6D8]/50 hover:text-[#10291D]'
                     }`}
                   >
                     {cat}
@@ -110,37 +113,41 @@ export default function GalleryPage({
                 ))}
               </div>
 
-              <span className="text-xs text-[#647069] font-medium">
+              <span className="text-xs text-[#252B27]/70 font-medium tabular-nums">
                 Showing {filteredGallery.length} of {activeGallery.length} moments
               </span>
             </div>
 
-            {/* Gallery Cards Grid */}
+            {/* Responsive Masonry Grid */}
             {filteredGallery.length === 0 ? (
-              <div className="bg-white rounded-2xl p-12 text-center border border-[#E6ECE2] space-y-3">
-                <Camera className="w-10 h-10 text-[#9DA9A1] mx-auto" />
-                <h3 className="font-display font-bold text-[#111A14] text-lg">
+              <div className="bg-white rounded-2xl p-12 text-center border border-[#DCE6D8] space-y-3">
+                <Camera className="w-10 h-10 text-[#1C3B2A]/45 mx-auto" />
+                <h3 className="font-display font-bold text-[#10291D] text-lg">
                   No moments found in &quot;{galleryFilter}&quot;
                 </h3>
-                <p className="text-xs text-[#647069]">
+                <p className="text-sm text-[#252B27]/75">
                   Try selecting &quot;All&quot; to view all campus event photos and group carousels.
                 </p>
                 <button
                   type="button"
                   onClick={() => setGalleryFilter('All')}
-                  className="px-4 py-2 rounded-xl bg-[#111A14] text-white font-semibold text-xs cursor-pointer"
+                  className="mt-2 px-5 py-2.5 rounded-lg bg-[#10291D] hover:bg-[#1C3B2A] text-white font-semibold text-xs cursor-pointer transition-colors"
                 >
                   Show All Moments
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {filteredGallery.map((item) => (
-                  <GalleryCardItem
-                    key={item.id}
-                    item={item}
-                    onOpenLightbox={onOpenGalleryLightbox}
-                  />
+              <div className="columns-1 md:columns-2 lg:columns-3 gap-6">
+                {filteredGallery.map((item, idx) => (
+                  <div key={item.id} className="break-inside-avoid mb-6">
+                    <Reveal delay={(idx % 3) * 0.05}>
+                      <GalleryCardItem
+                        item={item}
+                        onOpenLightbox={onOpenGalleryLightbox}
+                        aspectClass={MASONRY_ASPECTS[idx % MASONRY_ASPECTS.length]}
+                      />
+                    </Reveal>
+                  </div>
                 ))}
               </div>
             )}

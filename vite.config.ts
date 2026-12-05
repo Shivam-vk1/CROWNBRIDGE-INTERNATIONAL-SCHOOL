@@ -1,11 +1,22 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { defineConfig } from 'vite';
 
 export default defineConfig(() => {
+  const repoName =
+    process.env.GITHUB_REPOSITORY?.split('/')[1] || 'CROWNBRIDGE-INTERNATIONAL-SCHOOL';
+
+  // Use explicit VITE_BASE_PATH when provided, GitHub Pages subpath in GitHub Actions,
+  // and root '/' for local development and cloud root hosting.
+  const rawBase =
+    process.env.VITE_BASE_PATH ||
+    (process.env.GITHUB_ACTIONS === 'true' ? `/${repoName}/` : '/');
+
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
   return {
-    base: './',
+    base,
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

@@ -15,10 +15,12 @@ import {
   assertFails,
   assertSucceeds,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, deleteDoc, collection, getDocs, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, deleteDoc, collection, getDocs, serverTimestamp, writeBatch } from 'firebase/firestore';
 
 const PROJECT_ID = 'crownbridge-security-test';
 const RULES_PATH = path.resolve(process.cwd(), 'firestore.rules');
+const SAMPLE_RATE_KEY = 'a'.repeat(64);
+const SPAM_RATE_KEY = 'b'.repeat(64);
 
 export interface TestResult {
   persona: 'Anonymous' | 'Normal User' | 'Staff' | 'Master Admin';
@@ -58,7 +60,7 @@ export const SECURITY_TEST_MATRIX = [
     expected: 'ALLOW' as const,
   },
 
-  // Inquiries Collection: Public Creation vs PII Scraping (Mandatory Fix 4 & 5)
+  // Inquiries Collection: Public Creation vs PII Scraping, Rate Limiting & Anti-Spam
   {
     persona: 'Anonymous' as const,
     name: 'Anonymous cannot read parent admission inquiries (Anti-PII Scraping)',
@@ -85,7 +87,7 @@ export const SECURITY_TEST_MATRIX = [
   },
   {
     persona: 'Anonymous' as const,
-    name: 'Anonymous can submit admission inquiry with status == "new" and server timestamps',
+    name: 'Anonymous can submit admission inquiry via atomic rate-limit batch with status == "new"',
     collection: 'inquiries',
     docId: 'inq-public-submit',
     op: 'create_valid_inquiry',
@@ -93,10 +95,42 @@ export const SECURITY_TEST_MATRIX = [
   },
   {
     persona: 'Anonymous' as const,
+    name: 'Anonymous CANNOT bypass server-side rate-limit bucket when submitting inquiry',
+    collection: 'inquiries',
+    docId: 'inq-bypass-rate-limit',
+    op: 'create_inquiry_without_rate_limit',
+    expected: 'DENY' as const,
+  },
+  {
+    persona: 'Anonymous' as const,
+    name: 'Anonymous CANNOT submit rapid duplicate inquiry within 5-minute cooldown',
+    collection: 'inquiries',
+    docId: 'inq-rapid-repeat',
+    op: 'create_rapid_repeat_inquiry',
+    expected: 'DENY' as const,
+  },
+  {
+    persona: 'Anonymous' as const,
+    name: 'Anonymous CANNOT submit inquiry containing spam URLs or script tags',
+    collection: 'inquiries',
+    docId: 'inq-spam-url',
+    op: 'create_spam_url_inquiry',
+    expected: 'DENY' as const,
+  },
+  {
+    persona: 'Anonymous' as const,
     name: 'Anonymous CANNOT submit inquiry with status == "enrolled" (Status Shortcutting)',
     collection: 'inquiries',
     docId: 'inq-fake-enrolled',
     op: 'create_invalid_status_inquiry',
+    expected: 'DENY' as const,
+  },
+  {
+    persona: 'Anonymous' as const,
+    name: 'Anonymous cannot read or enumerate inquiry_rate_limits buckets',
+    collection: 'inquiry_rate_limits',
+    docId: SAMPLE_RATE_KEY,
+    op: 'get',
     expected: 'DENY' as const,
   },
 
@@ -247,8 +281,11 @@ export async function runRulesUnitTestingSuite() {
             await assertSucceeds(deleteDoc(docRef));
           }
         } else if (tc.op === 'create_valid_inquiry') {
-          const docRef = doc(dbContext, 'inquiries', tc.docId);
-          const p = {
+          const batch = writeBatch(dbContext);
+          batch.set(doc(dbContext, 'inquiry_rate_limits', SAMPLE_RATE_KEY), {
+            lastSubmittedAt: serverTimestamp(),
+          });
+          batch.set(doc(dbContext, 'inquiries', tc.docId), {
             studentName: 'Tenzin Norbu',
             applyingForClass: 'Class 1',
             preferredLanguage: 'English',
@@ -256,12 +293,71 @@ export async function runRulesUnitTestingSuite() {
             parentName: 'Dorjee Norbu',
             phone: '9876543210',
             email: 'parent@example.com',
-            message: 'Inquiry',
+            message: 'Admission enquiry for upcoming session',
             status: 'new',
+            rateKey: SAMPLE_RATE_KEY,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          };
-          await assertSucceeds(setDoc(docRef, p));
+          });
+          await assertSucceeds(batch.commit());
+        } else if (tc.op === 'create_inquiry_without_rate_limit') {
+          const docRef = doc(dbContext, 'inquiries', tc.docId);
+          await assertFails(
+            setDoc(docRef, {
+              studentName: 'Tenzin Norbu',
+              applyingForClass: 'Class 1',
+              preferredLanguage: 'English',
+              boardingType: 'Day Scholar',
+              parentName: 'Dorjee Norbu',
+              phone: '9876543210',
+              email: 'parent@example.com',
+              message: 'Bypassing rate limit bucket',
+              status: 'new',
+              rateKey: 'c'.repeat(64),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        } else if (tc.op === 'create_rapid_repeat_inquiry') {
+          const batch = writeBatch(dbContext);
+          batch.set(doc(dbContext, 'inquiry_rate_limits', SAMPLE_RATE_KEY), {
+            lastSubmittedAt: serverTimestamp(),
+          });
+          batch.set(doc(dbContext, 'inquiries', tc.docId), {
+            studentName: 'Tenzin Norbu',
+            applyingForClass: 'Class 1',
+            preferredLanguage: 'English',
+            boardingType: 'Day Scholar',
+            parentName: 'Dorjee Norbu',
+            phone: '9876543210',
+            email: 'parent@example.com',
+            message: 'Second rapid submission within 5 minutes',
+            status: 'new',
+            rateKey: SAMPLE_RATE_KEY,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await assertFails(batch.commit());
+        } else if (tc.op === 'create_spam_url_inquiry') {
+          const batch = writeBatch(dbContext);
+          batch.set(doc(dbContext, 'inquiry_rate_limits', SPAM_RATE_KEY), {
+            lastSubmittedAt: serverTimestamp(),
+          });
+          batch.set(doc(dbContext, 'inquiries', tc.docId), {
+            studentName: 'Tenzin Norbu',
+            applyingForClass: 'Class 1',
+            preferredLanguage: 'English',
+            boardingType: 'Day Scholar',
+            parentName: 'Dorjee Norbu',
+            phone: '9876543210',
+            email: 'parent@example.com',
+            message: 'Buy now at https://spam-example.invalid',
+            status: 'new',
+            rateKey: SPAM_RATE_KEY,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await assertFails(batch.commit());
         } else if (tc.op === 'create_invalid_status_inquiry') {
           const docRef = doc(dbContext, 'inquiries', tc.docId);
           const p = {
@@ -344,13 +440,24 @@ export async function runRulesUnitTestingSuite() {
         invariantBlocked = !isAdmin;
       }
 
-      // Rule: inquiries: Only admin can get/list/update/delete. Public create allowed only with status=='new'
+      // Rule: inquiry_rate_limits: Admin-only read/delete; public write only with 5m cooldown
+      if (tc.collection === 'inquiry_rate_limits') {
+        const isAdmin = tc.persona === 'Master Admin' || tc.persona === 'Staff';
+        invariantBlocked = !isAdmin;
+      }
+
+      // Rule: inquiries: Only admin can get/list/update/delete. Public create requires atomic rate-limit + status=='new'
       if (tc.collection === 'inquiries') {
         if (tc.op === 'get' || tc.op === 'list' || tc.op === 'delete') {
           const isAdmin = tc.persona === 'Master Admin' || tc.persona === 'Staff';
           invariantBlocked = !isAdmin;
-        } else if (tc.op === 'create_invalid_status_inquiry') {
-          invariantBlocked = true; // status != 'new'
+        } else if (
+          tc.op === 'create_invalid_status_inquiry' ||
+          tc.op === 'create_inquiry_without_rate_limit' ||
+          tc.op === 'create_rapid_repeat_inquiry' ||
+          tc.op === 'create_spam_url_inquiry'
+        ) {
+          invariantBlocked = true;
         } else if (tc.op === 'create_valid_inquiry') {
           invariantBlocked = false;
         }

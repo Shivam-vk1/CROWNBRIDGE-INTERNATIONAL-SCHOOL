@@ -9,6 +9,7 @@ import {
   query,
   collection,
   orderBy,
+  getDoc,
   getDocs,
 } from 'firebase/firestore';
 import {
@@ -490,16 +491,30 @@ export default function AdminDashboard({
     });
 
     try {
-      await setDoc(doc(db, 'admins', targetUid), {
-        uid: targetUid,
-        userId: cleanUserId.slice(0, 80),
-        email: normalizedEmail.slice(0, 120),
-        name: name.slice(0, 100),
-        isActive: Boolean(newUserActive),
-        role: 'college_admin',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const staffRef = doc(db, 'admins', targetUid);
+      const existingSnap = await getDoc(staffRef);
+      if (existingSnap.exists()) {
+        await updateDoc(staffRef, {
+          uid: targetUid,
+          userId: cleanUserId.slice(0, 80),
+          email: normalizedEmail.slice(0, 120),
+          name: name.slice(0, 100),
+          isActive: Boolean(newUserActive),
+          role: 'college_admin',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(staffRef, {
+          uid: targetUid,
+          userId: cleanUserId.slice(0, 80),
+          email: normalizedEmail.slice(0, 120),
+          name: name.slice(0, 100),
+          isActive: Boolean(newUserActive),
+          role: 'college_admin',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       showMessage(
         'success',
         editingStaffUid
@@ -521,13 +536,27 @@ export default function AdminDashboard({
     const nextActive = staff.isActive === false;
     const updatedStaff: AdminProfileItem = { ...staff, isActive: nextActive };
 
-    setAdminUsers((prev) => prev.map((u) => (u.uid === staff.uid ? updatedStaff : u)));
-
     try {
-      await updateDoc(doc(db, 'admins', staff.uid), {
-        isActive: nextActive,
-        updatedAt: serverTimestamp(),
-      });
+      const staffRef = doc(db, 'admins', staff.uid);
+      const existingSnap = await getDoc(staffRef);
+      if (existingSnap.exists()) {
+        await updateDoc(staffRef, {
+          isActive: nextActive,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(staffRef, {
+          uid: staff.uid,
+          userId: (staff.userId || staff.uid).slice(0, 80),
+          email: staff.email.slice(0, 120),
+          name: staff.name.slice(0, 100),
+          isActive: nextActive,
+          role: staff.role === 'super_admin' ? 'super_admin' : 'college_admin',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setAdminUsers((prev) => prev.map((u) => (u.uid === staff.uid ? updatedStaff : u)));
       showMessage(
         'success',
         `Staff account "${staff.name}" is now ${nextActive ? 'ACTIVE (Allowed)' : 'DISABLED (Suspended)'}.`
@@ -668,19 +697,33 @@ export default function AdminDashboard({
       content: cleanContent,
       dateLabel: cleanDate,
       isImportant: Boolean(noticeImportant),
-      authorUid: currentUser?.uid || 'admin-author',
+      authorUid: currentUser.uid,
     };
 
     try {
-      await setDoc(
-        doc(db, 'notices', docId),
-        {
-          ...noticeData,
+      const noticeRef = doc(db, 'notices', docId);
+      const existingSnap = await getDoc(noticeRef);
+      if (existingSnap.exists()) {
+        await updateDoc(noticeRef, {
+          title: cleanTitle,
+          category: noticeCategory,
+          content: cleanContent,
+          dateLabel: cleanDate,
+          isImportant: Boolean(noticeImportant),
           updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(noticeRef, {
+          title: cleanTitle,
+          category: noticeCategory,
+          content: cleanContent,
+          dateLabel: cleanDate,
+          isImportant: Boolean(noticeImportant),
+          authorUid: currentUser.uid,
           createdAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+          updatedAt: serverTimestamp(),
+        });
+      }
       if (onNoticeSaved) {
         onNoticeSaved(noticeData);
       }
@@ -774,7 +817,18 @@ export default function AdminDashboard({
       return;
     }
 
+    const lowerUrl = cleanUrl.toLowerCase();
+    if (
+      lowerUrl.startsWith('javascript:') ||
+      lowerUrl.startsWith('vbscript:') ||
+      (lowerUrl.startsWith('data:') && !lowerUrl.startsWith('data:application/pdf;base64,'))
+    ) {
+      showMessage('error', 'Unsupported or unsafe document URL. Use an https:// link, /assets path, or uploaded PDF.');
+      return;
+    }
+
     const docId = editingDownloadId || sanitizeId(`dl-${Date.now()}`);
+    const sortOrderNum = Math.min(1000, Math.max(0, Number(downloadSortOrder) || 1));
     const itemData: DownloadDocItem = {
       id: docId,
       title: cleanTitle,
@@ -783,20 +837,37 @@ export default function AdminDashboard({
       filename: `${cleanTitle.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
       fileUrl: cleanUrl,
       isActive: Boolean(downloadActive),
-      sortOrder: Number(downloadSortOrder) || 1,
-      order: Number(downloadSortOrder) || 1,
-      authorUid: currentUser?.uid || 'staff-admin',
+      sortOrder: sortOrderNum,
+      order: sortOrderNum,
+      authorUid: currentUser.uid,
     };
 
     try {
-      await setDoc(
-        doc(db, 'downloads', docId),
-        {
-          ...itemData,
+      const downloadRef = doc(db, 'downloads', docId);
+      const existingSnap = await getDoc(downloadRef);
+      if (existingSnap.exists()) {
+        await updateDoc(downloadRef, {
+          title: cleanTitle,
+          category: downloadCategory,
+          fileSize: cleanSize,
+          fileUrl: cleanUrl,
+          isActive: Boolean(downloadActive),
+          sortOrder: sortOrderNum,
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      } else {
+        await setDoc(downloadRef, {
+          title: cleanTitle,
+          category: downloadCategory,
+          fileSize: cleanSize,
+          fileUrl: cleanUrl,
+          isActive: Boolean(downloadActive),
+          sortOrder: sortOrderNum,
+          authorUid: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       if (onDownloadSaved) {
         onDownloadSaved(itemData);
@@ -813,14 +884,26 @@ export default function AdminDashboard({
     if (!currentUser || !currentIsAdmin) return;
     const nextActive = item.isActive === false;
     try {
-      await setDoc(
-        doc(db, 'downloads', item.id),
-        {
+      const downloadRef = doc(db, 'downloads', item.id);
+      const existingSnap = await getDoc(downloadRef);
+      if (existingSnap.exists()) {
+        await updateDoc(downloadRef, {
           isActive: nextActive,
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      } else {
+        await setDoc(downloadRef, {
+          title: item.title.slice(0, 160),
+          category: item.category,
+          fileSize: (item.fileSize || 'PDF · 450 KB').slice(0, 60),
+          fileUrl: (item.fileUrl || '#').slice(0, 2000000),
+          isActive: nextActive,
+          sortOrder: Math.min(1000, Math.max(0, Number(item.sortOrder ?? item.order) || 1)),
+          authorUid: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       if (onDownloadSaved) {
         onDownloadSaved({ ...item, isActive: nextActive });
       }
@@ -880,14 +963,29 @@ export default function AdminDashboard({
     const nextActive = !item.isActive;
     const updated: LearningResourceItem = { ...item, isActive: nextActive };
     try {
-      await setDoc(
-        doc(db, 'learning_resources', item.id),
-        {
+      const resourceRef = doc(db, 'learning_resources', item.id);
+      const existingSnap = await getDoc(resourceRef);
+      if (existingSnap.exists()) {
+        await updateDoc(resourceRef, {
           isActive: nextActive,
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      } else {
+        await setDoc(resourceRef, {
+          title: item.title.slice(0, 200),
+          classLevel: (item.classLevel || 'All Classes').slice(0, 80),
+          subject: (item.subject || 'General').slice(0, 80),
+          category: item.category,
+          description: (item.description || '').slice(0, 1000),
+          resourceUrl: (item.resourceUrl || '').slice(0, 2000000),
+          officialSource: (item.officialSource || 'Official Portal').slice(0, 120),
+          isActive: nextActive,
+          sortOrder: Math.min(1000, Math.max(0, Number(item.sortOrder) || 1)),
+          authorUid: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       if (onLearningResourceSaved) {
         onLearningResourceSaved(updated);
       }
@@ -930,32 +1028,63 @@ export default function AdminDashboard({
       showMessage('error', 'Please enter a valid URL.');
       return;
     }
+    const lowerResUrl = cleanUrl.toLowerCase();
+    if (lowerResUrl.startsWith('javascript:') || lowerResUrl.startsWith('vbscript:') || lowerResUrl.startsWith('data:')) {
+      showMessage('error', 'Please enter a valid https:// or internal /assets resource URL.');
+      return;
+    }
 
     setSavingResource(true);
-    const resourceId = editingResourceId || `res-${Date.now()}`;
+    const resourceId = editingResourceId || sanitizeId(`res-${Date.now()}`);
+    const sortOrderNum = Math.min(1000, Math.max(0, Number(resSortOrder) || 1));
+    const cleanSource = resOfficialSource.trim().slice(0, 120) || 'Official Portal';
+    const cleanDesc = resDescription.trim().slice(0, 1000);
     const payload: LearningResourceItem = {
       id: resourceId,
       title: cleanTitle,
-      classLevel: resClassLevel,
-      subject: resSubject,
+      classLevel: resClassLevel.slice(0, 80),
+      subject: resSubject.slice(0, 80),
       category: resCategory,
       resourceUrl: cleanUrl,
-      officialSource: resOfficialSource.trim().slice(0, 100) || 'Official Portal',
-      description: resDescription.trim().slice(0, 1000),
-      isActive: resActive,
-      sortOrder: Number(resSortOrder) || 1,
+      officialSource: cleanSource,
+      description: cleanDesc,
+      isActive: Boolean(resActive),
+      sortOrder: sortOrderNum,
       authorUid: currentUser.uid,
     };
 
     try {
-      await setDoc(
-        doc(db, 'learning_resources', resourceId),
-        {
-          ...payload,
+      const resourceRef = doc(db, 'learning_resources', resourceId);
+      const existingSnap = await getDoc(resourceRef);
+      if (existingSnap.exists()) {
+        await updateDoc(resourceRef, {
+          title: cleanTitle,
+          classLevel: resClassLevel.slice(0, 80),
+          subject: resSubject.slice(0, 80),
+          category: resCategory,
+          resourceUrl: cleanUrl,
+          officialSource: cleanSource,
+          description: cleanDesc,
+          isActive: Boolean(resActive),
+          sortOrder: sortOrderNum,
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      } else {
+        await setDoc(resourceRef, {
+          title: cleanTitle,
+          classLevel: resClassLevel.slice(0, 80),
+          subject: resSubject.slice(0, 80),
+          category: resCategory,
+          resourceUrl: cleanUrl,
+          officialSource: cleanSource,
+          description: cleanDesc,
+          isActive: Boolean(resActive),
+          sortOrder: sortOrderNum,
+          authorUid: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       if (onLearningResourceSaved) {
         onLearningResourceSaved(payload);
       }
@@ -974,18 +1103,39 @@ export default function AdminDashboard({
     setIsSeeding(true);
     try {
       for (const res of DEFAULT_LEARNING_RESOURCES) {
-        await setDoc(doc(db, 'learning_resources', res.id), {
-          ...res,
-          authorUid: currentUser.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        const resourceRef = doc(db, 'learning_resources', res.id);
+        const existingSnap = await getDoc(resourceRef);
+        const baseFields = {
+          title: res.title.slice(0, 200),
+          classLevel: res.classLevel.slice(0, 80),
+          subject: res.subject.slice(0, 80),
+          category: res.category,
+          description: res.description.slice(0, 1000),
+          resourceUrl: res.resourceUrl.slice(0, 2000000),
+          officialSource: res.officialSource.slice(0, 120),
+          isActive: Boolean(res.isActive),
+          sortOrder: Math.min(1000, Math.max(0, Number(res.sortOrder) || 1)),
+        };
+        if (existingSnap.exists()) {
+          await updateDoc(resourceRef, {
+            ...baseFields,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(resourceRef, {
+            ...baseFields,
+            authorUid: currentUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
         if (onLearningResourceSaved) {
           onLearningResourceSaved(res);
         }
       }
       showMessage('success', 'Official NCERT & CBSE learning resources synced to database.');
-    } catch {
+    } catch (err) {
+      console.error('Seed learning resources error:', err);
       showMessage('error', 'Failed to seed learning resources.');
     } finally {
       setIsSeeding(false);
@@ -1033,14 +1183,35 @@ export default function AdminDashboard({
     if (!currentUser || !currentIsAdmin) return;
     const nextActive = !item.isActive;
     try {
-      await setDoc(
-        doc(db, 'gallery', item.id),
-        {
+      const galleryRef = doc(db, 'gallery', item.id);
+      const existingSnap = await getDoc(galleryRef);
+      if (existingSnap.exists()) {
+        await updateDoc(galleryRef, {
           isActive: nextActive,
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      } else {
+        const urls =
+          item.imageUrls && item.imageUrls.length > 0
+            ? item.imageUrls.slice(0, 20)
+            : item.imageUrl
+            ? [item.imageUrl]
+            : [];
+        await setDoc(galleryRef, {
+          title: item.title.slice(0, 160),
+          category: item.category,
+          description: (item.description || '').slice(0, 1000),
+          dateLabel: (item.dateLabel || 'Session 2027-28').slice(0, 60),
+          type: item.type || 'single',
+          imageUrl: (item.imageUrl || urls[0] || '').slice(0, 2000000),
+          imageUrls: urls,
+          isActive: nextActive,
+          sortOrder: Math.min(1000, Math.max(0, Number(item.sortOrder) || 1)),
+          authorUid: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       if (onGallerySaved) {
         onGallerySaved({ ...item, isActive: nextActive });
       }
@@ -1086,7 +1257,8 @@ export default function AdminDashboard({
     if (galleryType === 'group') {
       validUrls = galleryImageUrls
         .map((u) => u.trim())
-        .filter((u) => u.length > 0);
+        .filter((u) => u.length > 0)
+        .slice(0, 20);
       if (validUrls.length === 0) {
         showMessage('error', 'Please enter at least one photo URL for the group carousel.');
         return;
@@ -1100,41 +1272,66 @@ export default function AdminDashboard({
       validUrls = [primaryUrl];
     }
 
+    const hasUnsafeImg = validUrls.some((u) => {
+      const lower = u.toLowerCase();
+      return lower.startsWith('javascript:') || lower.startsWith('vbscript:');
+    });
+    if (hasUnsafeImg) {
+      showMessage('error', 'Invalid photo URL detected. Please use https:// or direct image paths.');
+      return;
+    }
+
     setSavingGallery(true);
     const docId = editingGalleryId || sanitizeId(`gal-${Date.now()}`);
+    const sortOrderNum = Math.min(1000, Math.max(0, Number(gallerySortOrder) || 1));
+    const cleanDescription = galleryDescription.trim().slice(0, 1000);
+    const cleanDateLabel = (galleryDateLabel.trim() || 'Session 2027-28').slice(0, 60);
     const itemData: GalleryItem = {
       id: docId,
       title: cleanTitle,
       category: galleryCategory,
-      description: galleryDescription.trim(),
+      description: cleanDescription,
       type: galleryType,
       imageUrl: primaryUrl,
       imageUrls: validUrls,
       isActive: Boolean(galleryActive),
-      sortOrder: Number(gallerySortOrder) || 1,
-      dateLabel: galleryDateLabel.trim() || 'Session 2027-28',
-      authorUid: currentUser?.uid || 'staff-admin',
+      sortOrder: sortOrderNum,
+      dateLabel: cleanDateLabel,
+      authorUid: currentUser.uid,
     };
 
     try {
-      await setDoc(
-        doc(db, 'gallery', docId),
-        {
+      const galleryRef = doc(db, 'gallery', docId);
+      const existingSnap = await getDoc(galleryRef);
+      if (existingSnap.exists()) {
+        await updateDoc(galleryRef, {
           title: cleanTitle,
           category: galleryCategory,
-          description: galleryDescription.trim(),
+          description: cleanDescription,
+          dateLabel: cleanDateLabel,
           type: galleryType,
           imageUrl: primaryUrl,
           imageUrls: validUrls,
           isActive: Boolean(galleryActive),
-          sortOrder: Number(gallerySortOrder) || 1,
-          dateLabel: galleryDateLabel.trim() || 'Session 2027-28',
-          authorUid: currentUser?.uid || 'staff-admin',
+          sortOrder: sortOrderNum,
           updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(galleryRef, {
+          title: cleanTitle,
+          category: galleryCategory,
+          description: cleanDescription,
+          dateLabel: cleanDateLabel,
+          type: galleryType,
+          imageUrl: primaryUrl,
+          imageUrls: validUrls,
+          isActive: Boolean(galleryActive),
+          sortOrder: sortOrderNum,
+          authorUid: currentUser.uid,
           createdAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+          updatedAt: serverTimestamp(),
+        });
+      }
       if (onGallerySaved) {
         onGallerySaved(itemData);
       }
@@ -1148,19 +1345,54 @@ export default function AdminDashboard({
     }
   };
 
+  const buildSanitizedSettings = (source: SiteSettingsData, overrideCampusLife?: boolean): SiteSettingsData => {
+    const cleanSafeLink = (val?: string) => {
+      const trimmed = (val || '').trim().slice(0, 300);
+      const lower = trimmed.toLowerCase();
+      if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:')) {
+        return '';
+      }
+      return trimmed;
+    };
+
+    return {
+      schoolName: source.schoolName.trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.schoolName,
+      tagline: source.tagline.trim().slice(0, 160) || DEFAULT_SITE_SETTINGS.tagline,
+      heroBadge: source.heroBadge.trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.heroBadge,
+      academicSession: source.academicSession.trim().slice(0, 40) || DEFAULT_SITE_SETTINGS.academicSession,
+      admissionsOpenText: source.admissionsOpenText.trim().slice(0, 160) || DEFAULT_SITE_SETTINGS.admissionsOpenText,
+      locationAddress: source.locationAddress.trim().slice(0, 250) || DEFAULT_SITE_SETTINGS.locationAddress,
+      contactPhone: source.contactPhone.trim().slice(0, 40) || DEFAULT_SITE_SETTINGS.contactPhone,
+      contactEmail: source.contactEmail.trim().slice(0, 100) || DEFAULT_SITE_SETTINGS.contactEmail,
+      hostelAvailable: Boolean(source.hostelAvailable),
+      transportAvailable: Boolean(source.transportAvailable),
+      campusLifeActive: overrideCampusLife !== undefined ? overrideCampusLife : source.campusLifeActive !== false,
+      showResultsPortal: Boolean(source.showResultsPortal),
+      resultsPortalUrl: cleanSafeLink(source.resultsPortalUrl),
+      customNavButtonName: (source.customNavButtonName || '').trim().slice(0, 60),
+      customNavButtonUrl: cleanSafeLink(source.customNavButtonUrl),
+      customNavButtonActive: Boolean(source.customNavButtonActive),
+      customHeroButtonName: (source.customHeroButtonName || '').trim().slice(0, 60),
+      customHeroButtonUrl: cleanSafeLink(source.customHeroButtonUrl),
+      customHeroButtonActive: Boolean(source.customHeroButtonActive),
+      publicInfoTitle: (source.publicInfoTitle || '').trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.publicInfoTitle,
+      publicInfoImageUrl: cleanSafeLink(source.publicInfoImageUrl) || DEFAULT_SITE_SETTINGS.publicInfoImageUrl,
+      publicInfoActive: Boolean(source.publicInfoActive),
+      publicInfoDescription: (source.publicInfoDescription || '').trim().slice(0, 300),
+      noticesInitialized: true,
+    };
+  };
+
   const handleToggleCampusLifeSection = async () => {
     if (!currentUser || !currentIsAdmin) return;
     const nextVal = !(settingsForm.campusLifeActive !== false);
+    const updatedSettings = buildSanitizedSettings(settingsForm, nextVal);
     try {
-      await setDoc(
-        doc(db, 'siteContent', 'settings'),
-        {
-          campusLifeActive: nextVal,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-      const updatedSettings: SiteSettingsData = { ...settingsForm, campusLifeActive: nextVal };
+      await setDoc(doc(db, 'siteContent', 'settings'), {
+        ...updatedSettings,
+        authorUid: currentUser.uid,
+        updatedAt: serverTimestamp(),
+      });
       setSettingsForm(updatedSettings);
       if (onSettingsSaved) {
         onSettingsSaved(updatedSettings);
@@ -1176,43 +1408,14 @@ export default function AdminDashboard({
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser || !currentIsAdmin) return;
-    const updatedSettings: SiteSettingsData = {
-      schoolName: settingsForm.schoolName.trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.schoolName,
-      tagline: settingsForm.tagline.trim().slice(0, 160) || DEFAULT_SITE_SETTINGS.tagline,
-      heroBadge: settingsForm.heroBadge.trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.heroBadge,
-      academicSession: settingsForm.academicSession.trim().slice(0, 40) || DEFAULT_SITE_SETTINGS.academicSession,
-      admissionsOpenText: settingsForm.admissionsOpenText.trim().slice(0, 160) || DEFAULT_SITE_SETTINGS.admissionsOpenText,
-      locationAddress: settingsForm.locationAddress.trim().slice(0, 250) || DEFAULT_SITE_SETTINGS.locationAddress,
-      contactPhone: settingsForm.contactPhone.trim().slice(0, 40) || DEFAULT_SITE_SETTINGS.contactPhone,
-      contactEmail: settingsForm.contactEmail.trim().slice(0, 100) || DEFAULT_SITE_SETTINGS.contactEmail,
-      hostelAvailable: Boolean(settingsForm.hostelAvailable),
-      transportAvailable: Boolean(settingsForm.transportAvailable),
-      campusLifeActive: settingsForm.campusLifeActive !== false,
-      showResultsPortal: Boolean(settingsForm.showResultsPortal),
-      resultsPortalUrl: (settingsForm.resultsPortalUrl || '').trim().slice(0, 300),
-      customNavButtonName: (settingsForm.customNavButtonName || '').trim().slice(0, 60),
-      customNavButtonUrl: (settingsForm.customNavButtonUrl || '').trim().slice(0, 300),
-      customNavButtonActive: Boolean(settingsForm.customNavButtonActive),
-      customHeroButtonName: (settingsForm.customHeroButtonName || '').trim().slice(0, 60),
-      customHeroButtonUrl: (settingsForm.customHeroButtonUrl || '').trim().slice(0, 300),
-      customHeroButtonActive: Boolean(settingsForm.customHeroButtonActive),
-      publicInfoTitle: (settingsForm.publicInfoTitle || '').trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.publicInfoTitle,
-      publicInfoImageUrl: (settingsForm.publicInfoImageUrl || '').trim().slice(0, 300) || DEFAULT_SITE_SETTINGS.publicInfoImageUrl,
-      publicInfoActive: Boolean(settingsForm.publicInfoActive),
-      publicInfoDescription: (settingsForm.publicInfoDescription || '').trim().slice(0, 300),
-      noticesInitialized: true,
-    };
+    const updatedSettings = buildSanitizedSettings(settingsForm);
 
     try {
-      await setDoc(
-        doc(db, 'siteContent', 'settings'),
-        {
-          ...updatedSettings,
-          authorUid: currentUser?.uid || 'admin-author',
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+      await setDoc(doc(db, 'siteContent', 'settings'), {
+        ...updatedSettings,
+        authorUid: currentUser.uid,
+        updatedAt: serverTimestamp(),
+      });
       setSettingsForm(updatedSettings);
       if (onSettingsSaved) {
         onSettingsSaved(updatedSettings);
@@ -1298,7 +1501,11 @@ export default function AdminDashboard({
       'Status',
       'Submitted Date',
     ];
-    const escapeCsv = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escapeCsv = (val: string) => {
+      const str = String(val ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const rows = filteredInquiries.map((inq) => [
       escapeCsv(inq.id),
       escapeCsv(inq.studentName),
@@ -1341,7 +1548,11 @@ export default function AdminDashboard({
       'Status',
       'Submitted Date',
     ];
-    const escapeCsv = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escapeCsv = (val: string) => {
+      const str = String(val ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const row = [
       escapeCsv(inq.id),
       escapeCsv(inq.studentName),

@@ -12,6 +12,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidRateKey(key) {
+      return key is string && key.size() == 64 && key.matches('^[a-f0-9]{64}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -33,7 +37,7 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.token.email == 'shivamvk1090@gmail.com';
     }
 
-    // College Staff Admin: Verified school administration email domain/addresses
+    // College Staff Admin: Verified school administration email addresses
     function isCollegeAdmin() {
       return isVerifiedUser() && (
         request.auth.token.email == 'digambar_singh@crownbridge.edu.in' ||
@@ -82,11 +86,15 @@ service cloud.firestore {
 
     function isValidGallery(data) {
       return data.keys().hasAll(['title', 'category', 'type', 'imageUrl', 'imageUrls', 'isActive', 'sortOrder', 'authorUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'category', 'description', 'dateLabel', 'type', 'imageUrl', 'imageUrls', 'isActive', 'sortOrder', 'authorUid', 'createdAt', 'updatedAt']) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
-        data.category is string && data.category in ['Campus Life', 'Academics', 'Sports & Activities', 'Events', 'General'] &&
-        data.type is string && data.type in ['image', 'album'] &&
+        data.category is string && data.category in ['Events', 'Facilities', 'Campus Life', 'Sports', 'Academic', 'Celebrations', 'Academics', 'Sports & Activities', 'General'] &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        (!('dateLabel' in data) || (data.dateLabel is string && data.dateLabel.size() <= 60)) &&
+        data.type is string && data.type in ['single', 'group', 'image', 'album'] &&
         data.imageUrl is string && data.imageUrl.size() <= 2000000 &&
         data.imageUrls is list && data.imageUrls.size() <= 20 &&
+        (data.imageUrls.size() == 0 || data.imageUrls[0] is string) &&
         data.isActive is bool &&
         data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
         data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
@@ -96,10 +104,11 @@ service cloud.firestore {
 
     function isValidLearningResource(data) {
       return data.keys().hasAll(['title', 'classLevel', 'subject', 'category', 'description', 'resourceUrl', 'officialSource', 'isActive', 'sortOrder', 'authorUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'classLevel', 'subject', 'category', 'description', 'resourceUrl', 'officialSource', 'isActive', 'sortOrder', 'authorUid', 'createdAt', 'updatedAt']) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         data.classLevel is string && data.classLevel.size() >= 1 && data.classLevel.size() <= 80 &&
         data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80 &&
-        data.category is string && data.category in ['NCERT Textbooks', 'Sample Papers & Blueprints', 'Worksheets & Practice', 'Curriculum & Guidelines', 'General'] &&
+        data.category is string && data.category in ['NCERT Textbooks', 'Worksheets & Practice', 'CBSE Syllabus', 'Sample Papers', 'Digital Interactive', 'Sample Papers & Blueprints', 'Curriculum & Guidelines', 'General'] &&
         data.description is string && data.description.size() <= 1000 &&
         data.resourceUrl is string && data.resourceUrl.size() <= 2000000 &&
         data.officialSource is string && data.officialSource.size() <= 120 &&
@@ -177,6 +186,18 @@ service cloud.firestore {
           'noticesInitialized',
           'authorUid', 'updatedAt'
         ]) &&
+        data.keys().hasOnly([
+          'schoolName', 'tagline', 'heroBadge', 'academicSession',
+          'admissionsOpenText', 'locationAddress', 'contactPhone',
+          'contactEmail', 'hostelAvailable', 'transportAvailable',
+          'campusLifeActive',
+          'showResultsPortal', 'resultsPortalUrl',
+          'customNavButtonName', 'customNavButtonUrl', 'customNavButtonActive',
+          'customHeroButtonName', 'customHeroButtonUrl', 'customHeroButtonActive',
+          'publicInfoTitle', 'publicInfoImageUrl', 'publicInfoActive', 'publicInfoDescription',
+          'noticesInitialized',
+          'authorUid', 'updatedAt'
+        ]) &&
         data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 120 &&
         data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 160 &&
         data.heroBadge is string && data.heroBadge.size() >= 1 && data.heroBadge.size() <= 120 &&
@@ -205,40 +226,55 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidRateLimitDoc(data) {
+      return data.keys().hasAll(['lastSubmittedAt']) &&
+        data.keys().hasOnly(['lastSubmittedAt']) &&
+        data.lastSubmittedAt is timestamp;
+    }
+
     function isValidInquiry(data) {
       return data.keys().hasAll([
           'studentName', 'applyingForClass', 'preferredLanguage',
           'boardingType', 'parentName', 'phone', 'email',
-          'message', 'status', 'createdAt', 'updatedAt'
+          'message', 'status', 'rateKey', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
           'studentName', 'applyingForClass', 'preferredLanguage',
           'boardingType', 'parentName', 'phone', 'email',
-          'message', 'status', 'createdAt', 'updatedAt'
+          'message', 'status', 'rateKey', 'createdAt', 'updatedAt'
         ]) &&
         data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 100 &&
+        !data.studentName.matches('(?is).*(https?://|www\\.|<script|javascript:).*') &&
         data.applyingForClass is string && data.applyingForClass.size() >= 1 && data.applyingForClass.size() <= 60 &&
         data.preferredLanguage is string && data.preferredLanguage in ['Korean', 'Japanese', 'German', 'English', 'Hindi'] &&
         data.boardingType is string && data.boardingType in ['Day Scholar', 'Residential Hostel'] &&
         data.parentName is string && data.parentName.size() >= 2 && data.parentName.size() <= 100 &&
-        data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 30 &&
+        !data.parentName.matches('(?is).*(https?://|www\\.|<script|javascript:).*') &&
+        data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20 &&
+        data.phone.matches('^[+]?[0-9\\s\\-()]{10,20}$') &&
         data.email is string && data.email.size() <= 100 &&
+        (data.email == '' || data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')) &&
         data.message is string && data.message.size() <= 1000 &&
+        !data.message.matches('(?is).*(https?://|www\\.|<script|javascript:).*') &&
         data.status is string && data.status in ['new', 'contacted', 'enrolled', 'archived'] &&
+        isValidRateKey(data.rateKey) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
-    // Admin profiles: Plaintext passwords are strictly disallowed in Firestore
+    // Admin profiles: Plaintext passwords and unknown fields are strictly disallowed in Firestore
     function isValidAdminProfile(data, adminId) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role']) &&
+        data.keys().hasOnly(['uid', 'userId', 'email', 'name', 'role', 'isActive', 'createdAt', 'updatedAt']) &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.uid == adminId &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
         data.role is string && data.role in ['super_admin', 'college_admin'] &&
         (!('userId' in data) || (data.userId is string && data.userId.size() <= 80)) &&
-        (!('isActive' in data) || data.isActive is bool);
+        (!('isActive' in data) || data.isActive is bool) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     // 4. Collection Rules
@@ -255,6 +291,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().authorUid == existing().authorUid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'content', 'dateLabel', 'isImportant', 'updatedAt']) &&
         isAdmin();
       allow delete: if isSignedIn() && isValidId(noticeId) && isAdmin();
     }
@@ -271,6 +308,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().authorUid == existing().authorUid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'fileSize', 'fileUrl', 'isActive', 'sortOrder', 'updatedAt']) &&
         isAdmin();
       allow delete: if isSignedIn() && isValidId(downloadId) && isAdmin();
     }
@@ -287,6 +325,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().authorUid == existing().authorUid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'dateLabel', 'type', 'imageUrl', 'imageUrls', 'isActive', 'sortOrder', 'updatedAt']) &&
         isAdmin();
       allow delete: if isSignedIn() && isValidId(galleryId) && isAdmin();
     }
@@ -303,6 +342,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().authorUid == existing().authorUid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'classLevel', 'subject', 'category', 'description', 'resourceUrl', 'officialSource', 'isActive', 'sortOrder', 'updatedAt']) &&
         isAdmin();
       allow delete: if isSignedIn() && isValidId(resourceId) && isAdmin();
     }
@@ -354,16 +394,36 @@ service cloud.firestore {
         isAdmin();
     }
 
+    // Server-side Inquiry Rate-Limit Buckets (SHA-256 keyed, zero PII, 5-minute cooldown enforced by Firestore)
+    match /inquiry_rate_limits/{rateKey} {
+      allow get, list, delete: if isSignedIn() && isVerifiedUser() && isAdmin();
+      allow create: if isValidRateKey(rateKey) &&
+        isValidRateLimitDoc(incoming()) &&
+        incoming().lastSubmittedAt == request.time;
+      allow update: if isValidRateKey(rateKey) &&
+        isValidRateLimitDoc(incoming()) &&
+        incoming().lastSubmittedAt == request.time &&
+        request.time >= existing().lastSubmittedAt + duration.value(5, 'm');
+    }
+
     // Inquiries:
-    // Public parents can ONLY create with status == 'new' and server timestamps.
+    // Public parents can ONLY create via an atomic batch alongside /inquiry_rate_limits/{rateKey}
+    // enforcing server-side schema validation, anti-spam filtering, status == 'new', and 5-minute cooldown.
     // Reading, listing, updating, and deleting is strictly restricted to verified school administrators.
     match /inquiries/{inquiryId} {
       allow create: if isValidId(inquiryId) &&
         isValidInquiry(incoming()) &&
         incoming().status == 'new' &&
         incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        getAfter(/databases/$(database)/documents/inquiry_rate_limits/$(incoming().rateKey)).data.lastSubmittedAt == request.time;
+      allow get, list: if isSignedIn() && isVerifiedUser() && isAdmin();
+      allow update: if isSignedIn() && isVerifiedUser() && isAdmin() && isValidId(inquiryId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        incoming().status is string &&
+        incoming().status in ['new', 'contacted', 'enrolled', 'archived'] &&
         incoming().updatedAt == request.time;
-      allow get, list, update, delete: if isSignedIn() && isVerifiedUser() && isAdmin();
+      allow delete: if isSignedIn() && isVerifiedUser() && isAdmin() && isValidId(inquiryId);
     }
 
     // Admin Profiles:

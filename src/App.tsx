@@ -12,10 +12,12 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   collection,
   doc,
   getDoc,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -66,20 +68,26 @@ import {
   PageTransition,
   RouteProgressBar,
 } from './components/RouteTransition';
+import {
+  applyImageFallbackOnce,
+  formatTelHref,
+  resolveInternalRoute,
+  resolveSafeUrl,
+} from './utils/urlHelpers';
+import HomePage from './pages/HomePage';
+import AboutPage from './pages/AboutPage';
+import AcademicsPage from './pages/AcademicsPage';
+import ClassesPage from './pages/ClassesPage';
+import FacilitiesPage from './pages/FacilitiesPage';
+import TransportPage from './pages/TransportPage';
+import GalleryPage from './pages/GalleryPage';
+import NoticesPage from './pages/NoticesPage';
+import DownloadsPage from './pages/DownloadsPage';
+import AdmissionsPage from './pages/AdmissionsPage';
+import ContactPage from './pages/ContactPage';
+import LearningResourcesSection from './components/LearningResourcesSection';
 
-// Lazy-loaded independent route pages for clean code-splitting and loading states
-const HomePage = lazy(() => import('./pages/HomePage'));
-const AboutPage = lazy(() => import('./pages/AboutPage'));
-const AcademicsPage = lazy(() => import('./pages/AcademicsPage'));
-const ClassesPage = lazy(() => import('./pages/ClassesPage'));
-const FacilitiesPage = lazy(() => import('./pages/FacilitiesPage'));
-const TransportPage = lazy(() => import('./pages/TransportPage'));
-const GalleryPage = lazy(() => import('./pages/GalleryPage'));
-const NoticesPage = lazy(() => import('./pages/NoticesPage'));
-const DownloadsPage = lazy(() => import('./pages/DownloadsPage'));
-const AdmissionsPage = lazy(() => import('./pages/AdmissionsPage'));
-const ContactPage = lazy(() => import('./pages/ContactPage'));
-const LearningResourcesSection = lazy(() => import('./components/LearningResourcesSection'));
+// Keep heavy AdminDashboard code-split for fast public page loads
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -110,12 +118,11 @@ export default function App() {
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
   const [preselectedAdmissionClass, setPreselectedAdmissionClass] = useState<string | undefined>(undefined);
 
-  // Sync page title, reset open menus, and scroll to top on every route navigation
+  // Sync page title and close open menus on route navigation (scroll reset handled smoothly by PageTransition)
   useEffect(() => {
     document.title = ROUTE_TITLES[pathname] || ROUTE_TITLES['/'];
     setMobileMenuOpen(false);
     setOpenMenu(null);
-    window.scrollTo({ top: 0, behavior: 'auto' });
   }, [pathname]);
 
   // Subtle header elevation on scroll + Escape key handler
@@ -262,7 +269,7 @@ export default function App() {
 
   // Listen to Notices
   useEffect(() => {
-    const q = query(collection(db, 'notices'));
+    const q = query(collection(db, 'notices'), limit(100));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -281,7 +288,7 @@ export default function App() {
 
   // Listen to Downloads
   useEffect(() => {
-    const q = query(collection(db, 'downloads'));
+    const q = query(collection(db, 'downloads'), limit(100));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -337,7 +344,7 @@ export default function App() {
 
   // Listen to Gallery
   useEffect(() => {
-    const q = query(collection(db, 'gallery'));
+    const q = query(collection(db, 'gallery'), limit(100));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -377,7 +384,7 @@ export default function App() {
 
   // Listen to Learning Resources
   useEffect(() => {
-    const q = query(collection(db, 'learning_resources'));
+    const q = query(collection(db, 'learning_resources'), limit(100));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -468,52 +475,52 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen bg-[#FBFDF9] text-[#111A14] flex flex-col font-sans antialiased selection:bg-[#9BE14B] selection:text-[#111A14]"
+      className="min-h-screen bg-[#F7F6F0] text-[#252B27] flex flex-col font-sans antialiased selection:bg-[#10291D] selection:text-[#F7F6F0]"
       onClick={() => openMenu && setOpenMenu(null)}
     >
       {/* Top Route Progress Indicator */}
       <RouteProgressBar />
 
-      {/* Modern Single-Row Top Navigation Bar (Strict 3-Zone Contract) */}
+      {/* Premium Sticky 3-Zone Institutional Header */}
       <header
         className={`sticky top-0 z-40 bg-white/95 backdrop-blur-md transition-[box-shadow,border-color] duration-200 ${
           isScrolled
-            ? 'border-b border-[#DCE5D8] shadow-[0_8px_28px_-14px_rgba(17,26,20,0.14)]'
-            : 'border-b border-[#E8EDE5]'
+            ? 'border-b border-[#DCE6D8] shadow-[0_10px_30px_-16px_rgba(16,41,29,0.16)]'
+            : 'border-b border-[#DCE6D8]/85'
         }`}
       >
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between gap-6 lg:gap-8 h-[68px] sm:h-[76px]">
-            {/* Zone 1: Balanced School Crest Medallion + Single-Line Display Wordmark */}
+          <div className="flex items-center justify-between gap-8 h-[72px] sm:h-[80px]">
+            {/* Zone 1: Framed Crest + Single-Line Manrope Wordmark */}
             <Link
               to="/"
-              className="flex items-center gap-3 text-left group whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4A992D] focus-visible:ring-offset-2 rounded-xl"
+              className="flex items-center gap-3 text-left group whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5A46D] focus-visible:ring-offset-2 rounded-lg"
               aria-label="Crownbridge International School Home"
             >
-              <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-white border border-[#DCE5D8] group-hover:border-[#9BE14B] shadow-[0_1px_2px_rgba(17,26,20,0.05)] overflow-hidden flex items-center justify-center p-1 transition-colors duration-200 shrink-0">
+              <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-lg bg-white border border-[#DCE6D8] group-hover:border-[#C5A46D] shadow-[0_1px_3px_rgba(16,41,29,0.06)] overflow-hidden flex items-center justify-center p-1 transition-colors duration-200 shrink-0">
                 <img
                   src={SCHOOL_ASSETS.logo}
                   alt="Crownbridge International School Crest"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain scale-[1.22] origin-top"
+                  className="w-full h-full object-contain scale-[1.2] origin-top"
                 />
               </span>
-              <span className="font-display font-bold text-[1.15rem] sm:text-[1.3rem] tracking-[-0.025em] text-[#111A14] leading-none whitespace-nowrap shrink-0">
+              <span className="font-display font-bold text-[1.18rem] sm:text-[1.32rem] tracking-[-0.025em] text-[#10291D] leading-none whitespace-nowrap shrink-0">
                 Crownbridge
               </span>
             </Link>
 
-            {/* Zone 2: Clean Centered 5-Item Navigation */}
+            {/* Zone 2: Clean Centered 5-Item Navigation with Smooth Dropdowns */}
             <nav
               aria-label="Primary navigation"
-              className="hidden lg:flex items-center gap-8 text-[14px] font-medium tracking-[-0.008em] text-[#3B4640]"
+              className="hidden lg:flex items-center gap-8 text-[14px] font-medium tracking-[-0.005em] text-[#45504A]"
             >
               <Link
                 to="/about"
-                className={`relative py-2 transition-colors duration-150 whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:rounded-full after:transition-transform after:duration-200 after:origin-left ${
+                className={`relative py-2 transition-colors duration-150 whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:transition-transform after:duration-200 after:origin-left ${
                   pathname === '/about'
-                    ? 'text-[#111A14] font-semibold after:bg-[#4A992D] after:scale-x-100'
-                    : 'hover:text-[#111A14] after:bg-[#9BE14B] after:scale-x-0 hover:after:scale-x-100'
+                    ? 'text-[#10291D] font-semibold after:bg-[#C5A46D] after:scale-x-100'
+                    : 'hover:text-[#10291D] after:bg-[#C5A46D] after:scale-x-0 hover:after:scale-x-100'
                 }`}
               >
                 About
@@ -529,84 +536,90 @@ export default function App() {
                     e.stopPropagation();
                     setOpenMenu(openMenu === 'academics' ? null : 'academics');
                   }}
-                  className={`relative py-2 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:rounded-full after:transition-transform after:duration-200 after:origin-left ${
+                  className={`relative py-2 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:transition-transform after:duration-200 after:origin-left ${
                     isAcademicsActive
-                      ? 'text-[#111A14] font-semibold after:bg-[#4A992D] after:scale-x-100'
-                      : 'hover:text-[#111A14] after:bg-[#9BE14B] after:scale-x-0 hover:after:scale-x-100'
+                      ? 'text-[#10291D] font-semibold after:bg-[#C5A46D] after:scale-x-100'
+                      : 'hover:text-[#10291D] after:bg-[#C5A46D] after:scale-x-0 hover:after:scale-x-100'
                   }`}
                 >
                   <span>Academics</span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                      openMenu === 'academics' ? 'rotate-180 text-[#4A992D]' : 'text-[#75827A]'
+                      openMenu === 'academics' ? 'rotate-180 text-[#C5A46D]' : 'text-[#6B756F]'
                     }`}
                   />
                 </button>
-                {openMenu === 'academics' && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute left-1/2 -translate-x-1/2 top-full mt-3 w-72 bg-white rounded-2xl border border-[#DFE6DB] shadow-[0_18px_40px_-14px_rgba(17,26,20,0.16)] p-2 z-50"
-                  >
-                    {[
-                      {
-                        to: '/academics',
-                        label: 'AI & 5-Language Program',
-                        desc: 'Robotics labs & multilingual fluency',
-                        icon: Cpu,
-                      },
-                      {
-                        to: '/classes',
-                        label: 'Classes & Wings',
-                        desc: 'Pre-Nursery through Class 10',
-                        icon: GraduationCap,
-                      },
-                      {
-                        to: '/learning-resources',
-                        label: 'NCERT Learning Resources',
-                        desc: 'Official textbooks & CBSE syllabus',
-                        icon: BookOpen,
-                      },
-                      {
-                        to: '/downloads',
-                        label: 'Downloads & Prospectus',
-                        desc: 'Forms, calendars & brochures',
-                        icon: FileText,
-                      },
-                    ].map((sub) => {
-                      const IconComp = sub.icon;
-                      const isActive = pathname === sub.to;
-                      return (
-                        <Link
-                          key={sub.to}
-                          to={sub.to}
-                          className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-3 transition-colors duration-150 ${
-                            isActive
-                              ? 'bg-[#EEF7E4] text-[#111A14]'
-                              : 'text-[#3B4640] hover:bg-[#F5F8F2] hover:text-[#111A14]'
-                          }`}
-                        >
-                          <span
-                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                <AnimatePresence>
+                  {openMenu === 'academics' && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 6 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute left-1/2 -translate-x-1/2 top-full mt-3.5 w-76 bg-white rounded-xl border border-[#DCE6D8] shadow-[0_20px_44px_-16px_rgba(16,41,29,0.2)] p-2 z-50"
+                    >
+                      {[
+                        {
+                          to: '/academics',
+                          label: 'AI & 5-Language Program',
+                          desc: 'Computational labs & multilingual fluency',
+                          icon: Cpu,
+                        },
+                        {
+                          to: '/classes',
+                          label: 'Classes & Wings',
+                          desc: 'Pre-Nursery through Class 10 continuum',
+                          icon: GraduationCap,
+                        },
+                        {
+                          to: '/learning-resources',
+                          label: 'NCERT Learning Resources',
+                          desc: 'Official textbooks & CBSE curriculum',
+                          icon: BookOpen,
+                        },
+                        {
+                          to: '/downloads',
+                          label: 'Downloads & Prospectus',
+                          desc: 'Forms, calendars & school prospectus',
+                          icon: FileText,
+                        },
+                      ].map((sub) => {
+                        const IconComp = sub.icon;
+                        const isActive = pathname === sub.to;
+                        return (
+                          <Link
+                            key={sub.to}
+                            to={sub.to}
+                            className={`w-full text-left px-3 py-2.5 rounded-lg flex items-center gap-3 transition-colors duration-150 ${
                               isActive
-                                ? 'bg-[#111A14] text-[#9BE14B]'
-                                : 'bg-[#F1F7E9] text-[#4A992D]'
+                                ? 'bg-[#F7F6F0] text-[#10291D]'
+                                : 'text-[#45504A] hover:bg-[#F7F6F0] hover:text-[#10291D]'
                             }`}
                           >
-                            <IconComp className="w-4 h-4" />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-[13px] font-semibold text-[#111A14] leading-tight truncate">
-                              {sub.label}
+                            <span
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                isActive
+                                  ? 'bg-[#10291D] text-[#C5A46D]'
+                                  : 'bg-[#F7F6F0] text-[#1C3B2A] border border-[#DCE6D8]'
+                              }`}
+                            >
+                              <IconComp className="w-4 h-4" />
                             </span>
-                            <span className="block text-[11px] text-[#647069] leading-snug mt-0.5 truncate">
-                              {sub.desc}
+                            <span className="min-w-0">
+                              <span className="block text-[13px] font-semibold text-[#10291D] leading-tight truncate">
+                                {sub.label}
+                              </span>
+                              <span className="block text-[11px] text-[#6B756F] leading-snug mt-0.5 truncate">
+                                {sub.desc}
+                              </span>
                             </span>
-                          </span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
+                          </Link>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
 
               {/* Campus Dropdown */}
@@ -619,92 +632,98 @@ export default function App() {
                     e.stopPropagation();
                     setOpenMenu(openMenu === 'campus' ? null : 'campus');
                   }}
-                  className={`relative py-2 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:rounded-full after:transition-transform after:duration-200 after:origin-left ${
+                  className={`relative py-2 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:transition-transform after:duration-200 after:origin-left ${
                     isCampusActive
-                      ? 'text-[#111A14] font-semibold after:bg-[#4A992D] after:scale-x-100'
-                      : 'hover:text-[#111A14] after:bg-[#9BE14B] after:scale-x-0 hover:after:scale-x-100'
+                      ? 'text-[#10291D] font-semibold after:bg-[#C5A46D] after:scale-x-100'
+                      : 'hover:text-[#10291D] after:bg-[#C5A46D] after:scale-x-0 hover:after:scale-x-100'
                   }`}
                 >
                   <span>Campus</span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                      openMenu === 'campus' ? 'rotate-180 text-[#4A992D]' : 'text-[#75827A]'
+                      openMenu === 'campus' ? 'rotate-180 text-[#C5A46D]' : 'text-[#6B756F]'
                     }`}
                   />
                 </button>
-                {openMenu === 'campus' && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute left-1/2 -translate-x-1/2 top-full mt-3 w-72 bg-white rounded-2xl border border-[#DFE6DB] shadow-[0_18px_40px_-14px_rgba(17,26,20,0.16)] p-2 z-50"
-                  >
-                    {[
-                      {
-                        to: '/facilities',
-                        label: 'Hostels & Facilities',
-                        desc: 'Residential care & modern campus',
-                        icon: Building,
-                      },
-                      {
-                        to: '/transport',
-                        label: 'Bus Routes & Transport',
-                        desc: 'GPS-tracked fleet across Itanagar',
-                        icon: Bus,
-                      },
-                      ...(siteSettings.campusLifeActive !== false
-                        ? [
-                            {
-                              to: '/gallery',
-                              label: 'Campus Life & Gallery',
-                              desc: 'Events, sports & school moments',
-                              icon: Camera,
-                            },
-                          ]
-                        : []),
-                    ].map((sub) => {
-                      const IconComp = sub.icon;
-                      const isActive =
-                        pathname === sub.to ||
-                        (sub.to === '/gallery' && pathname === '/campus-life');
-                      return (
-                        <Link
-                          key={sub.to}
-                          to={sub.to}
-                          className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-3 transition-colors duration-150 ${
-                            isActive
-                              ? 'bg-[#EEF7E4] text-[#111A14]'
-                              : 'text-[#3B4640] hover:bg-[#F5F8F2] hover:text-[#111A14]'
-                          }`}
-                        >
-                          <span
-                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                <AnimatePresence>
+                  {openMenu === 'campus' && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 6 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute left-1/2 -translate-x-1/2 top-full mt-3.5 w-76 bg-white rounded-xl border border-[#DCE6D8] shadow-[0_20px_44px_-16px_rgba(16,41,29,0.2)] p-2 z-50"
+                    >
+                      {[
+                        {
+                          to: '/facilities',
+                          label: 'Hostels & Facilities',
+                          desc: 'Residential care & campus infrastructure',
+                          icon: Building,
+                        },
+                        {
+                          to: '/transport',
+                          label: 'Bus Routes & Transport',
+                          desc: 'GPS-monitored fleet across Capital Complex',
+                          icon: Bus,
+                        },
+                        ...(siteSettings.campusLifeActive !== false
+                          ? [
+                              {
+                                to: '/gallery',
+                                label: 'Campus Life & Gallery',
+                                desc: 'Events, athletics & school archives',
+                                icon: Camera,
+                              },
+                            ]
+                          : []),
+                      ].map((sub) => {
+                        const IconComp = sub.icon;
+                        const isActive =
+                          pathname === sub.to ||
+                          (sub.to === '/gallery' && pathname === '/campus-life');
+                        return (
+                          <Link
+                            key={sub.to}
+                            to={sub.to}
+                            className={`w-full text-left px-3 py-2.5 rounded-lg flex items-center gap-3 transition-colors duration-150 ${
                               isActive
-                                ? 'bg-[#111A14] text-[#9BE14B]'
-                                : 'bg-[#F1F7E9] text-[#4A992D]'
+                                ? 'bg-[#F7F6F0] text-[#10291D]'
+                                : 'text-[#45504A] hover:bg-[#F7F6F0] hover:text-[#10291D]'
                             }`}
                           >
-                            <IconComp className="w-4 h-4" />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-[13px] font-semibold text-[#111A14] leading-tight truncate">
-                              {sub.label}
+                            <span
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                isActive
+                                  ? 'bg-[#10291D] text-[#C5A46D]'
+                                  : 'bg-[#F7F6F0] text-[#1C3B2A] border border-[#DCE6D8]'
+                              }`}
+                            >
+                              <IconComp className="w-4 h-4" />
                             </span>
-                            <span className="block text-[11px] text-[#647069] leading-snug mt-0.5 truncate">
-                              {sub.desc}
+                            <span className="min-w-0">
+                              <span className="block text-[13px] font-semibold text-[#10291D] leading-tight truncate">
+                                {sub.label}
+                              </span>
+                              <span className="block text-[11px] text-[#6B756F] leading-snug mt-0.5 truncate">
+                                {sub.desc}
+                              </span>
                             </span>
-                          </span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
+                          </Link>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
 
               <Link
                 to="/notices"
-                className={`relative py-2 transition-colors duration-150 whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:rounded-full after:transition-transform after:duration-200 after:origin-left ${
+                className={`relative py-2 transition-colors duration-150 whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:transition-transform after:duration-200 after:origin-left ${
                   pathname === '/notices'
-                    ? 'text-[#111A14] font-semibold after:bg-[#4A992D] after:scale-x-100'
-                    : 'hover:text-[#111A14] after:bg-[#9BE14B] after:scale-x-0 hover:after:scale-x-100'
+                    ? 'text-[#10291D] font-semibold after:bg-[#C5A46D] after:scale-x-100'
+                    : 'hover:text-[#10291D] after:bg-[#C5A46D] after:scale-x-0 hover:after:scale-x-100'
                 }`}
               >
                 Notices
@@ -712,26 +731,24 @@ export default function App() {
 
               <Link
                 to="/contact"
-                className={`relative py-2 transition-colors duration-150 whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:rounded-full after:transition-transform after:duration-200 after:origin-left ${
+                className={`relative py-2 transition-colors duration-150 whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:right-0 after:bottom-0 after:h-[2px] after:transition-transform after:duration-200 after:origin-left ${
                   pathname === '/contact'
-                    ? 'text-[#111A14] font-semibold after:bg-[#4A992D] after:scale-x-100'
-                    : 'hover:text-[#111A14] after:bg-[#9BE14B] after:scale-x-0 hover:after:scale-x-100'
+                    ? 'text-[#10291D] font-semibold after:bg-[#C5A46D] after:scale-x-100'
+                    : 'hover:text-[#10291D] after:bg-[#C5A46D] after:scale-x-0 hover:after:scale-x-100'
                 }`}
               >
                 Contact
               </Link>
             </nav>
 
-            {/* Zone 3: Single Refined Primary CTA + Precision Animated Hamburger Trigger */}
+            {/* Zone 3: Single Primary Admissions CTA + Precision Mobile Menu Trigger */}
             <div className="flex items-center gap-2.5 shrink-0">
               <Link
                 to="/admissions"
-                className="group hidden sm:inline-flex items-center gap-2.5 bg-[#111A14] hover:bg-[#1C2C21] text-white pl-4.5 pr-2 py-2 rounded-full font-semibold text-[13px] tracking-[-0.005em] transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4A992D] focus-visible:ring-offset-2"
+                className="group hidden sm:inline-flex items-center gap-2 bg-[#10291D] hover:bg-[#1C3B2A] text-white px-5 py-2.5 rounded-lg font-semibold text-[13px] tracking-[0.01em] transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5A46D] focus-visible:ring-offset-2"
               >
-                <span>Apply Now</span>
-                <span className="w-6 h-6 rounded-full bg-[#9BE14B] text-[#111A14] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </span>
+                <span>Admissions</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-[#C5A46D] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
               </Link>
 
               {/* Bespoke 3-Bar Optical Animated Hamburger Button (44x44px touch target) */}
@@ -740,32 +757,32 @@ export default function App() {
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
                 aria-expanded={mobileMenuOpen}
-                className={`lg:hidden w-11 h-11 rounded-xl border transition-colors duration-200 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4A992D] ${
+                className={`lg:hidden w-11 h-11 rounded-lg border transition-colors duration-200 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5A46D] ${
                   mobileMenuOpen
-                    ? 'bg-[#111A14] border-[#111A14]'
-                    : 'bg-[#F8FAF6] hover:bg-[#EEF7E4] border-[#DCE5D8] hover:border-[#B9DB93]'
+                    ? 'bg-[#10291D] border-[#10291D]'
+                    : 'bg-[#F7F6F0] hover:bg-white border-[#DCE6D8] hover:border-[#C5A46D]'
                 }`}
               >
                 <span className="relative w-[18px] h-[14px] block" aria-hidden="true">
                   <span
                     className={`absolute left-0 top-0 h-[2px] w-[18px] rounded-full transition-transform duration-200 ease-out ${
                       mobileMenuOpen
-                        ? 'bg-[#9BE14B] translate-y-[6px] rotate-45'
-                        : 'bg-[#111A14]'
+                        ? 'bg-[#C5A46D] translate-y-[6px] rotate-45'
+                        : 'bg-[#10291D]'
                     }`}
                   />
                   <span
                     className={`absolute right-0 top-[6px] h-[2px] w-[13px] rounded-full transition-[opacity,transform] duration-200 ease-out ${
                       mobileMenuOpen
-                        ? 'bg-[#9BE14B] opacity-0 translate-x-1'
-                        : 'bg-[#4A992D] opacity-100'
+                        ? 'bg-[#C5A46D] opacity-0 translate-x-1'
+                        : 'bg-[#C5A46D] opacity-100'
                     }`}
                   />
                   <span
                     className={`absolute left-0 top-[12px] h-[2px] w-[18px] rounded-full transition-transform duration-200 ease-out ${
                       mobileMenuOpen
-                        ? 'bg-[#9BE14B] -translate-y-[6px] -rotate-45'
-                        : 'bg-[#111A14]'
+                        ? 'bg-[#C5A46D] -translate-y-[6px] -rotate-45'
+                        : 'bg-[#10291D]'
                     }`}
                   />
                 </span>
@@ -774,147 +791,187 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Navigation Backdrop + Polished Drawer */}
-        {mobileMenuOpen && (
-          <>
-            <div
-              className="lg:hidden fixed inset-0 top-[68px] sm:top-[76px] bg-[#0E1812]/35 backdrop-blur-[2px] z-30"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-hidden="true"
-            />
-            <div className="lg:hidden relative z-40 bg-white border-t border-[#E6ECE2] shadow-[0_24px_48px_-16px_rgba(17,26,20,0.2)] max-h-[calc(100dvh-68px)] sm:max-h-[calc(100dvh-76px)] overflow-y-auto">
-              <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-6 space-y-5">
-                {/* Grouped Navigation Grid */}
-                <div className="space-y-4">
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#647069] px-1 mb-2">
-                      School &amp; Academics
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {[
-                        { to: '/', label: 'Home' },
-                        { to: '/about', label: 'About Us' },
-                        { to: '/academics', label: 'Academics & AI' },
-                        { to: '/classes', label: 'Classes & Wings' },
-                        { to: '/learning-resources', label: 'NCERT Resources' },
-                        { to: '/downloads', label: 'Downloads & Info' },
-                      ].map((item) => {
-                        const active = pathname === item.to;
-                        return (
-                          <Link
-                            key={item.to}
-                            to={item.to}
-                            className={`min-h-[44px] text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-colors text-[13px] ${
-                              active
-                                ? 'bg-[#EEF7E4] text-[#111A14] font-semibold'
-                                : 'bg-[#F8FAF6] text-[#3B4640] hover:bg-[#EFF4EB] font-medium'
-                            }`}
-                          >
-                            <span className="truncate">{item.label}</span>
-                            <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#4A992D]' : 'text-[#9AA89F]'}`} />
-                          </Link>
-                        );
-                      })}
+        {/* Mobile Navigation Drawer */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="lg:hidden fixed inset-0 top-[72px] sm:top-[80px] bg-[#10291D]/45 backdrop-blur-[2px] z-30"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-hidden="true"
+              />
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="lg:hidden relative z-40 bg-white border-t border-[#DCE6D8] shadow-[0_24px_48px_-16px_rgba(16,41,29,0.22)] max-h-[calc(100dvh-72px)] sm:max-h-[calc(100dvh-80px)] overflow-y-auto"
+              >
+                <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-6 space-y-5">
+                  <div className="space-y-4">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8E6F3E] px-1 mb-2.5">
+                        School &amp; Academics
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { to: '/', label: 'Home' },
+                          { to: '/about', label: 'About Us' },
+                          { to: '/academics', label: 'Academics & AI' },
+                          { to: '/classes', label: 'Classes & Wings' },
+                          { to: '/learning-resources', label: 'NCERT Resources' },
+                          { to: '/downloads', label: 'Downloads' },
+                        ].map((item) => {
+                          const active = pathname === item.to;
+                          return (
+                            <Link
+                              key={item.to}
+                              to={item.to}
+                              className={`min-h-[44px] text-left px-3.5 py-2.5 rounded-lg flex items-center justify-between gap-2 transition-colors text-[13px] ${
+                                active
+                                  ? 'bg-[#10291D] text-white font-semibold'
+                                  : 'bg-[#F7F6F0] text-[#252B27] hover:bg-[#DCE6D8]/50 font-medium'
+                              }`}
+                            >
+                              <span className="truncate">{item.label}</span>
+                              <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#C5A46D]' : 'text-[#8E9B92]'}`} />
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8E6F3E] px-1 mb-2.5">
+                        Campus &amp; Community
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { to: '/facilities', label: 'Hostels & Facilities' },
+                          { to: '/transport', label: 'Bus Transport' },
+                          ...(siteSettings.campusLifeActive !== false
+                            ? [{ to: '/gallery', label: 'Campus Gallery' }]
+                            : []),
+                          { to: '/notices', label: 'Notice Board' },
+                          { to: '/admissions', label: 'Admissions' },
+                          { to: '/contact', label: 'Contact' },
+                        ].map((item) => {
+                          const active =
+                            pathname === item.to ||
+                            (item.to === '/gallery' && pathname === '/campus-life');
+                          return (
+                            <Link
+                              key={item.to}
+                              to={item.to}
+                              className={`min-h-[44px] text-left px-3.5 py-2.5 rounded-lg flex items-center justify-between gap-2 transition-colors text-[13px] ${
+                                active
+                                  ? 'bg-[#10291D] text-white font-semibold'
+                                  : 'bg-[#F7F6F0] text-[#252B27] hover:bg-[#DCE6D8]/50 font-medium'
+                              }`}
+                            >
+                              <span className="truncate">{item.label}</span>
+                              <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#C5A46D]' : 'text-[#8E9B92]'}`} />
+                            </Link>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#647069] px-1 mb-2">
-                      Campus &amp; Community
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {[
-                        { to: '/facilities', label: 'Hostels & Facilities' },
-                        { to: '/transport', label: 'Bus Transport' },
-                        ...(siteSettings.campusLifeActive !== false
-                          ? [{ to: '/gallery', label: 'Campus Gallery' }]
-                          : []),
-                        { to: '/notices', label: 'Notice Board' },
-                        { to: '/admissions', label: 'Admissions' },
-                        { to: '/contact', label: 'Contact' },
-                      ].map((item) => {
-                        const active =
-                          pathname === item.to ||
-                          (item.to === '/gallery' && pathname === '/campus-life');
+                  {/* Dynamic Admin-Configured Quick Portals */}
+                  {((siteSettings.showResultsPortal && siteSettings.resultsPortalUrl) ||
+                    (siteSettings.customNavButtonActive && siteSettings.customNavButtonName)) && (
+                    <div className="space-y-2 pt-1">
+                      {siteSettings.showResultsPortal && siteSettings.resultsPortalUrl && (() => {
+                        const internal = resolveInternalRoute(siteSettings.resultsPortalUrl);
+                        if (internal) {
+                          return (
+                            <Link
+                              to={internal}
+                              className="min-h-[44px] w-full px-4 py-2.5 rounded-lg bg-[#F7F6F0] text-[#10291D] font-semibold border border-[#C5A46D]/45 text-xs flex items-center justify-between"
+                            >
+                              <span>Check Student Results</span>
+                              <ArrowUpRight className="w-4 h-4 text-[#8E6F3E]" />
+                            </Link>
+                          );
+                        }
+                        const safeHref = resolveSafeUrl(siteSettings.resultsPortalUrl, '');
+                        if (!safeHref) return null;
                         return (
-                          <Link
-                            key={item.to}
-                            to={item.to}
-                            className={`min-h-[44px] text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-colors text-[13px] ${
-                              active
-                                ? 'bg-[#EEF7E4] text-[#111A14] font-semibold'
-                                : 'bg-[#F8FAF6] text-[#3B4640] hover:bg-[#EFF4EB] font-medium'
-                            }`}
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[44px] w-full px-4 py-2.5 rounded-lg bg-[#F7F6F0] text-[#10291D] font-semibold border border-[#C5A46D]/45 text-xs flex items-center justify-between"
                           >
-                            <span className="truncate">{item.label}</span>
-                            <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#4A992D]' : 'text-[#9AA89F]'}`} />
-                          </Link>
+                            <span>Check Student Results</span>
+                            <ArrowUpRight className="w-4 h-4 text-[#8E6F3E]" />
+                          </a>
                         );
-                      })}
+                      })()}
+
+                      {siteSettings.customNavButtonActive && siteSettings.customNavButtonName && (() => {
+                        const internal = resolveInternalRoute(siteSettings.customNavButtonUrl);
+                        if (internal) {
+                          return (
+                            <Link
+                              to={internal}
+                              className="min-h-[44px] w-full px-4 py-2.5 rounded-lg bg-[#F7F6F0] text-[#10291D] font-semibold border border-[#DCE6D8] text-xs flex items-center justify-between"
+                            >
+                              <span>{siteSettings.customNavButtonName}</span>
+                              <ArrowUpRight className="w-4 h-4 text-[#8E6F3E]" />
+                            </Link>
+                          );
+                        }
+                        const safeHref = resolveSafeUrl(siteSettings.customNavButtonUrl, '');
+                        if (!safeHref) return null;
+                        return (
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[44px] w-full px-4 py-2.5 rounded-lg bg-[#F7F6F0] text-[#10291D] font-semibold border border-[#DCE6D8] text-xs flex items-center justify-between"
+                          >
+                            <span>{siteSettings.customNavButtonName}</span>
+                            <ArrowUpRight className="w-4 h-4 text-[#8E6F3E]" />
+                          </a>
+                        );
+                      })()}
                     </div>
+                  )}
+
+                  {/* Bottom Action Row */}
+                  <div className="pt-4 border-t border-[#DCE6D8] flex items-center gap-2.5">
+                    <Link
+                      to="/admissions"
+                      className="flex-1 min-h-[44px] bg-[#10291D] hover:bg-[#1C3B2A] text-white font-semibold px-4 py-2.5 rounded-lg text-[13px] inline-flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span>Apply for Admissions</span>
+                      <ArrowUpRight className="w-4 h-4 text-[#C5A46D]" />
+                    </Link>
+                    <Link
+                      to="/admin"
+                      className="min-h-[44px] px-4 py-2.5 rounded-lg border border-[#DCE6D8] text-[#252B27] hover:bg-[#F7F6F0] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-[#1C3B2A]" />
+                      <span>Staff</span>
+                    </Link>
                   </div>
                 </div>
-
-                {/* Dynamic Admin-Configured Quick Portals */}
-                {((siteSettings.showResultsPortal && siteSettings.resultsPortalUrl) ||
-                  (siteSettings.customNavButtonActive && siteSettings.customNavButtonName)) && (
-                  <div className="space-y-2 pt-1">
-                    {siteSettings.showResultsPortal && siteSettings.resultsPortalUrl && (
-                      <a
-                        href={siteSettings.resultsPortalUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="min-h-[44px] w-full px-4 py-2.5 rounded-xl bg-[#EEF7E4] text-[#111A14] font-semibold border border-[#D4E7BE] text-xs flex items-center justify-between"
-                      >
-                        <span>Check Student Results</span>
-                        <ArrowUpRight className="w-4 h-4 text-[#4A992D]" />
-                      </a>
-                    )}
-
-                    {siteSettings.customNavButtonActive && siteSettings.customNavButtonName && (
-                      <a
-                        href={siteSettings.customNavButtonUrl || '#'}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="min-h-[44px] w-full px-4 py-2.5 rounded-xl bg-[#F5F6F4] text-[#111A14] font-semibold border border-[#E5EAE2] text-xs flex items-center justify-between"
-                      >
-                        <span>{siteSettings.customNavButtonName}</span>
-                        <ArrowUpRight className="w-4 h-4 text-[#4A992D]" />
-                      </a>
-                    )}
-                  </div>
-                )}
-
-                {/* Bottom Action Row */}
-                <div className="pt-4 border-t border-[#EDF1EA] flex items-center gap-2.5">
-                  <Link
-                    to="/admissions"
-                    className="flex-1 min-h-[44px] bg-[#111A14] hover:bg-[#1C2C21] text-white font-semibold pl-4 pr-2.5 py-2 rounded-full text-[13px] inline-flex items-center justify-between gap-2 transition-colors"
-                  >
-                    <span>Admission Enquiry</span>
-                    <span className="w-7 h-7 rounded-full bg-[#9BE14B] text-[#111A14] flex items-center justify-center shrink-0">
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </span>
-                  </Link>
-                  <Link
-                    to="/admin"
-                    className="min-h-[44px] px-4 py-2.5 rounded-full border border-[#DCE5D8] text-[#37413B] hover:bg-[#F5F7F4] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Staff</span>
-                  </Link>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
       </header>
 
-      {/* Main Multi-Page Content Router with Smooth Transitions & Lazy Loading */}
+      {/* Main Multi-Page Content Router with Smooth AnimatePresence Transitions */}
       <main className="flex-1 flex flex-col">
-        <Suspense fallback={<PageLoadingFallback />}>
-          <PageTransition>
-            <Routes>
+        <PageTransition routeKey={location.pathname}>
+          <Routes location={location}>
               <Route
                 path="/"
                 element={
@@ -943,7 +1000,10 @@ export default function App() {
                   />
                 }
               />
-              <Route path="/facilities" element={<FacilitiesPage />} />
+              <Route
+                path="/facilities"
+                element={<FacilitiesPage activeGallery={activeGallery} />}
+              />
               <Route path="/transport" element={<TransportPage siteSettings={siteSettings} />} />
               <Route
                 path="/gallery"
@@ -1006,17 +1066,16 @@ export default function App() {
                 element={<ContactPage siteSettings={siteSettings} whatsappUrl={whatsappUrl} />}
               />
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </PageTransition>
-        </Suspense>
+          </Routes>
+        </PageTransition>
       </main>
 
       {/* Floating WhatsApp Action Button */}
       <a
         href={whatsappUrl}
         target="_blank"
-        rel="noreferrer"
-        className="fixed bottom-6 right-6 z-40 bg-[#111A14] hover:bg-[#1E2E24] text-[#9BE14B] p-3.5 rounded-full shadow-lg hover:scale-105 transition-transform flex items-center justify-center border border-[#9BE14B]/40 cursor-pointer"
+        rel="noopener noreferrer"
+        className="fixed bottom-6 right-6 z-40 bg-[#10291D] hover:bg-[#1C3B2A] text-[#C5A46D] p-3.5 rounded-full shadow-lg hover:scale-105 transition-transform flex items-center justify-center border border-[#C5A46D]/45 cursor-pointer"
         aria-label="Contact school on WhatsApp"
       >
         <MessageCircle className="w-5 h-5" />
@@ -1024,42 +1083,50 @@ export default function App() {
 
       {/* Lightbox Modal for Public Information Prospectus */}
       {lightboxImage && (
-        <div className="fixed inset-0 z-50 bg-[#0B120E]/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
-            <div className="p-4 border-b border-[#E6ECE2] flex items-center justify-between">
-              <h3 className="font-display font-bold text-[#111A14] text-base">{lightboxImage.title}</h3>
+        <div
+          className="fixed inset-0 z-50 bg-[#10291D]/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl border border-[#DCE6D8]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:px-6 border-b border-[#DCE6D8] flex items-center justify-between">
+              <h3 className="font-display font-bold text-[#10291D] text-base">{lightboxImage.title}</h3>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
-                className="p-1.5 rounded-lg text-[#647069] hover:bg-[#F3F4F2] cursor-pointer"
+                aria-label="Close document preview"
+                className="p-1.5 rounded-lg text-[#545E58] hover:bg-[#F7F6F0] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-4 overflow-auto flex-1 bg-[#111A14] flex items-center justify-center">
+            <div className="p-4 overflow-auto flex-1 bg-[#10291D] flex items-center justify-center">
               <img
-                src={lightboxImage.src}
+                src={resolveSafeUrl(lightboxImage.src, SCHOOL_ASSETS.feesPamphlet, { allowDataImage: true })}
                 alt={lightboxImage.title}
+                onError={(e) => applyImageFallbackOnce(e, SCHOOL_ASSETS.feesPamphlet)}
                 className="max-h-[75vh] w-auto object-contain rounded-lg"
               />
             </div>
-            <div className="p-4 border-t border-[#E6ECE2] flex items-center justify-between bg-[#FBFDF9]">
-              <span className="text-xs text-[#647069]">
+            <div className="p-4 sm:px-6 border-t border-[#DCE6D8] flex items-center justify-between bg-[#F7F6F0]">
+              <span className="text-xs text-[#545E58]">
                 Official Document · Crownbridge International School
               </span>
               <div className="flex items-center gap-2">
                 <a
-                  href={lightboxImage.src}
+                  href={resolveSafeUrl(lightboxImage.src, SCHOOL_ASSETS.feesPamphlet, { allowDataImage: true })}
                   download="Crownbridge_Prospectus_Bulletin.jpeg"
-                  className="px-4 py-2 rounded-xl bg-[#111A14] text-white font-semibold text-xs inline-flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-lg bg-[#10291D] hover:bg-[#1C3B2A] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors"
                 >
-                  <Download className="w-3.5 h-3.5 text-[#9BE14B]" />
+                  <Download className="w-3.5 h-3.5 text-[#C5A46D]" />
                   <span>Download</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => setLightboxImage(null)}
-                  className="px-4 py-2 rounded-xl bg-[#EEF2EC] text-[#111A14] font-semibold text-xs cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-white border border-[#DCE6D8] text-[#252B27] font-semibold text-xs cursor-pointer"
                 >
                   Close
                 </button>
@@ -1071,17 +1138,23 @@ export default function App() {
 
       {/* Lightbox Modal for Campus Life Gallery */}
       {galleryLightbox && (
-        <div className="fixed inset-0 z-50 bg-[#0B120E]/90 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-[#0F1813] text-white rounded-3xl max-w-5xl w-full max-h-[92vh] overflow-hidden flex flex-col shadow-2xl border border-white/10">
+        <div
+          className="fixed inset-0 z-50 bg-[#0A1A12]/92 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setGalleryLightbox(null)}
+        >
+          <div
+            className="bg-[#10291D] text-white rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-hidden flex flex-col shadow-2xl border border-[#C5A46D]/25"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Modal Header */}
             <div className="p-4 px-6 border-b border-white/10 flex items-center justify-between">
               <div className="space-y-0.5 min-w-0 pr-4">
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="text-[#9BE14B] font-semibold">
+                  <span className="text-[#C5A46D] font-semibold uppercase tracking-[0.08em]">
                     {galleryLightbox.item.category}
                   </span>
                   {galleryLightbox.item.type === 'group' && (
-                    <span className="text-[#CBD6CE] flex items-center gap-1">
+                    <span className="text-[#DCE6D8] flex items-center gap-1">
                       <span>·</span>
                       <Layers className="w-3.5 h-3.5" />
                       <span>
@@ -1091,7 +1164,7 @@ export default function App() {
                     </span>
                   )}
                   {galleryLightbox.item.dateLabel && (
-                    <span className="text-[#9AA89F]">· {galleryLightbox.item.dateLabel}</span>
+                    <span className="text-[#DCE6D8]/70">· {galleryLightbox.item.dateLabel}</span>
                   )}
                 </div>
                 <h3 className="font-display font-bold text-white text-base sm:text-lg truncate">
@@ -1110,24 +1183,26 @@ export default function App() {
             </div>
 
             {/* Modal Body / Image Viewer */}
-            <div className="relative flex-1 bg-black flex items-center justify-center p-2 sm:p-4 min-h-[300px] overflow-hidden">
+            <div className="relative flex-1 bg-[#08140E] flex items-center justify-center p-2 sm:p-4 min-h-[300px] overflow-hidden">
               {(() => {
                 const isGroup =
                   galleryLightbox.item.type === 'group' &&
                   Array.isArray(galleryLightbox.item.imageUrls) &&
                   galleryLightbox.item.imageUrls.length > 0;
                 const slides = isGroup ? galleryLightbox.item.imageUrls! : [galleryLightbox.item.imageUrl];
-                const activeSrc = slides[galleryLightbox.slideIndex] || galleryLightbox.item.imageUrl;
+                const activeSrc = resolveSafeUrl(
+                  slides[galleryLightbox.slideIndex] || galleryLightbox.item.imageUrl,
+                  SCHOOL_ASSETS.feesPamphlet,
+                  { allowDataImage: true }
+                );
 
                 return (
                   <>
                     <img
                       src={activeSrc}
                       alt={galleryLightbox.item.title}
-                      className="max-h-[65vh] w-auto max-w-full object-contain rounded-xl"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = SCHOOL_ASSETS.feesPamphlet;
-                      }}
+                      className="max-h-[65vh] w-auto max-w-full object-contain rounded-lg"
+                      onError={(e) => applyImageFallbackOnce(e, SCHOOL_ASSETS.feesPamphlet)}
                     />
 
                     {isGroup && slides.length > 1 && (
@@ -1143,7 +1218,7 @@ export default function App() {
                                   : slides.length - 1,
                             });
                           }}
-                          className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-md cursor-pointer transition-colors"
+                          className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#10291D]/80 hover:bg-[#1C3B2A] text-white border border-white/15 flex items-center justify-center backdrop-blur-md cursor-pointer transition-colors"
                           aria-label="Previous slide"
                         >
                           <ChevronLeft className="w-5 h-5" />
@@ -1157,7 +1232,7 @@ export default function App() {
                               slideIndex: (galleryLightbox.slideIndex + 1) % slides.length,
                             });
                           }}
-                          className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-md cursor-pointer transition-colors"
+                          className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#10291D]/80 hover:bg-[#1C3B2A] text-white border border-white/15 flex items-center justify-center backdrop-blur-md cursor-pointer transition-colors"
                           aria-label="Next slide"
                         >
                           <ChevronRight className="w-5 h-5" />
@@ -1170,24 +1245,26 @@ export default function App() {
             </div>
 
             {/* Modal Footer with Description & Actions */}
-            <div className="p-4 px-6 border-t border-white/10 bg-[#0F1813] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs text-[#CBD6CE] leading-relaxed max-w-2xl">
+            <div className="p-4 px-6 border-t border-white/10 bg-[#10291D] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-[#DCE6D8]/85 leading-relaxed max-w-2xl">
                 {galleryLightbox.item.description ||
                   'Official campus life and event moments from Crownbridge International School.'}
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={
+                  href={resolveSafeUrl(
                     galleryLightbox.item.type === 'group' &&
-                    galleryLightbox.item.imageUrls &&
-                    galleryLightbox.item.imageUrls[galleryLightbox.slideIndex]
+                      galleryLightbox.item.imageUrls &&
+                      galleryLightbox.item.imageUrls[galleryLightbox.slideIndex]
                       ? galleryLightbox.item.imageUrls[galleryLightbox.slideIndex]
-                      : galleryLightbox.item.imageUrl
-                  }
+                      : galleryLightbox.item.imageUrl,
+                    SCHOOL_ASSETS.feesPamphlet,
+                    { allowDataImage: true }
+                  )}
                   target="_blank"
-                  rel="noreferrer"
-                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>Open Full Size</span>
@@ -1196,7 +1273,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setGalleryLightbox(null)}
-                  className="px-5 py-2 rounded-xl bg-[#9BE14B] hover:bg-[#8CD63B] text-[#111A14] font-semibold text-xs cursor-pointer transition-colors"
+                  className="px-5 py-2 rounded-lg bg-[#C5A46D] hover:bg-[#B5945C] text-[#10291D] font-semibold text-xs cursor-pointer transition-colors"
                 >
                   Close
                 </button>
@@ -1208,42 +1285,49 @@ export default function App() {
 
       {/* Privacy Policy Modal */}
       {privacyModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#0B120E]/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-hidden flex flex-col shadow-2xl">
-            <div className="p-5 border-b border-[#E6ECE2] flex items-center justify-between">
-              <h3 className="font-display font-bold text-[#111A14] text-lg">
+        <div
+          className="fixed inset-0 z-50 bg-[#10291D]/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPrivacyModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-hidden flex flex-col shadow-2xl border border-[#DCE6D8]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 sm:px-6 border-b border-[#DCE6D8] flex items-center justify-between">
+              <h3 className="font-display font-bold text-[#10291D] text-lg">
                 Privacy Policy &amp; Institutional Disclosures
               </h3>
               <button
                 type="button"
                 onClick={() => setPrivacyModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#647069] hover:bg-[#F3F4F2] cursor-pointer"
+                aria-label="Close privacy policy"
+                className="p-1.5 rounded-lg text-[#545E58] hover:bg-[#F7F6F0] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 overflow-y-auto text-xs sm:text-sm text-[#4B5550] space-y-4 leading-relaxed">
+            <div className="p-6 overflow-y-auto text-sm text-[#45504A] space-y-4 leading-relaxed">
               <p>
-                <strong className="text-[#111A14]">Crownbridge International School</strong> respects your privacy and is dedicated to protecting student and parental data in accordance with applicable laws.
+                <strong className="text-[#10291D]">Crownbridge International School</strong> respects your privacy and is dedicated to protecting student and parental data in accordance with applicable laws.
               </p>
-              <h4 className="font-display font-bold text-[#111A14] text-sm">1. Information Collection</h4>
+              <h4 className="font-display font-bold text-[#10291D] text-sm">1. Information Collection</h4>
               <p>
                 Parent inquiries submitted via our online form are utilized solely for academic counseling, admission scheduling, and verified communications.
               </p>
-              <h4 className="font-display font-bold text-[#111A14] text-sm">2. Student Data &amp; Academic Records</h4>
+              <h4 className="font-display font-bold text-[#10291D] text-sm">2. Student Data &amp; Academic Records</h4>
               <p>
                 Examination results and evaluation portals are securely partitioned and access-restricted. Student identities and records are never shared with third-party advertisers.
               </p>
-              <h4 className="font-display font-bold text-[#111A14] text-sm">3. Security</h4>
+              <h4 className="font-display font-bold text-[#10291D] text-sm">3. Security</h4>
               <p>
                 All data transmission is encrypted via SSL/TLS and stored on secure cloud database clusters.
               </p>
             </div>
-            <div className="p-4 border-t border-[#E6ECE2] bg-[#FBFDF9] flex justify-end">
+            <div className="p-4 sm:px-6 border-t border-[#DCE6D8] bg-[#F7F6F0] flex justify-end">
               <button
                 type="button"
                 onClick={() => setPrivacyModalOpen(false)}
-                className="px-5 py-2 rounded-xl bg-[#111A14] text-white font-semibold text-xs cursor-pointer"
+                className="px-5 py-2 rounded-lg bg-[#10291D] hover:bg-[#1C3B2A] text-white font-semibold text-xs cursor-pointer transition-colors"
               >
                 Understood
               </button>
@@ -1252,149 +1336,241 @@ export default function App() {
         </div>
       )}
 
-      {/* Clean Light Footer */}
-      <footer className="bg-white border-t border-[#E6ECE2] mt-12">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          {/* Primary Footer Row */}
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-6 border-b border-[#EEF2EC]">
-            {/* Brand */}
-            <Link to="/" className="flex items-center gap-2.5 text-left">
-              <div className="w-9 h-9 rounded-full overflow-hidden border border-[#DCE5D8] bg-white p-0.5 shrink-0">
-                <img
-                  src={SCHOOL_ASSETS.logo}
-                  alt="Crownbridge Crest"
-                  className="w-full h-full object-contain rounded-full"
-                />
-              </div>
-              <div>
-                <span className="block font-display font-bold text-sm text-[#111A14] leading-tight">
-                  Crownbridge
+      {/* Professional Multi-Column Institutional Footer */}
+      <footer className="bg-[#10291D] text-white border-t border-[#C5A46D]/30 mt-auto">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-10">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 pb-12 border-b border-white/10">
+            {/* Column 1: Institutional Identity */}
+            <div className="lg:col-span-4 space-y-4">
+              <Link to="/" className="inline-flex items-center gap-3 text-left">
+                <span className="w-11 h-11 rounded-lg bg-white border border-[#C5A46D]/40 p-1 overflow-hidden flex items-center justify-center shrink-0">
+                  <img
+                    src={SCHOOL_ASSETS.logo}
+                    alt="Crownbridge International School Crest"
+                    className="w-full h-full object-contain scale-[1.18] origin-top"
+                  />
                 </span>
-                <span className="block text-[11px] text-[#647069]">
-                  International School · Session {siteSettings.academicSession}
-                </span>
-              </div>
-            </Link>
-
-            {/* Primary Navigation Links */}
-            <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-[#4B5550]">
-              <Link to="/about" className="hover:text-[#111A14] transition-colors">
-                About
+                <div>
+                  <span className="block font-display font-bold text-base text-white leading-tight">
+                    Crownbridge
+                  </span>
+                  <span className="block text-[11px] tracking-[0.06em] uppercase text-[#C5A46D]">
+                    International School
+                  </span>
+                </div>
               </Link>
-              <Link to="/academics" className="hover:text-[#111A14] transition-colors">
-                Academics
-              </Link>
-              <Link to="/classes" className="hover:text-[#111A14] transition-colors">
-                Classes
-              </Link>
-              <Link to="/facilities" className="hover:text-[#111A14] transition-colors">
-                Facilities
-              </Link>
-              <Link to="/transport" className="hover:text-[#111A14] transition-colors">
-                Transport
-              </Link>
-              {siteSettings.campusLifeActive !== false && (
-                <Link to="/gallery" className="hover:text-[#111A14] transition-colors">
-                  Gallery
+              <p className="text-xs sm:text-[13px] text-[#DCE6D8]/80 leading-[1.7] max-w-xs">
+                Arunachal Pradesh&apos;s first AI-integrated international school offering CBSE academics, a 5-language programme, and secure residential care from Pre-Nursery to Class 10.
+              </p>
+              <div className="flex items-center gap-2 pt-1">
+                <a
+                  href={formatTelHref(siteSettings.contactPhone)}
+                  aria-label="Call Crownbridge"
+                  className="w-9 h-9 rounded-lg bg-[#1C3B2A] hover:bg-[#C5A46D] text-[#C5A46D] hover:text-[#10291D] border border-white/10 flex items-center justify-center transition-colors"
+                >
+                  <Phone className="w-4 h-4" />
+                </a>
+                <a
+                  href={`mailto:${siteSettings.contactEmail}`}
+                  aria-label="Email Crownbridge"
+                  className="w-9 h-9 rounded-lg bg-[#1C3B2A] hover:bg-[#C5A46D] text-[#C5A46D] hover:text-[#10291D] border border-white/10 flex items-center justify-center transition-colors"
+                >
+                  <Mail className="w-4 h-4" />
+                </a>
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="WhatsApp Crownbridge"
+                  className="w-9 h-9 rounded-lg bg-[#1C3B2A] hover:bg-[#C5A46D] text-[#C5A46D] hover:text-[#10291D] border border-white/10 flex items-center justify-center transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                </a>
+                <Link
+                  to="/contact"
+                  aria-label="Campus Location"
+                  className="w-9 h-9 rounded-lg bg-[#1C3B2A] hover:bg-[#C5A46D] text-[#C5A46D] hover:text-[#10291D] border border-white/10 flex items-center justify-center transition-colors"
+                >
+                  <MapPin className="w-4 h-4" />
                 </Link>
-              )}
-              <Link to="/notices" className="hover:text-[#111A14] transition-colors">
-                Notices
-              </Link>
-              <Link to="/downloads" className="hover:text-[#111A14] transition-colors">
-                Downloads
-              </Link>
-              <Link to="/learning-resources" className="hover:text-[#111A14] transition-colors">
-                Resources
-              </Link>
-              <Link to="/admissions" className="hover:text-[#111A14] transition-colors">
-                Admissions
-              </Link>
-              <Link to="/contact" className="hover:text-[#111A14] transition-colors">
-                Contact
-              </Link>
-            </nav>
+              </div>
+            </div>
 
-            {/* Circular Contact Actions */}
-            <div className="flex items-center gap-2 shrink-0">
-              <a
-                href={`tel:${siteSettings.contactPhone}`}
-                aria-label="Call Crownbridge"
-                className="w-8 h-8 rounded-full bg-[#111A14] hover:bg-[#4A992D] text-white flex items-center justify-center transition-colors"
-              >
-                <Phone className="w-3.5 h-3.5" />
-              </a>
-              <a
-                href={`mailto:${siteSettings.contactEmail}`}
-                aria-label="Email Crownbridge"
-                className="w-8 h-8 rounded-full bg-[#111A14] hover:bg-[#4A992D] text-white flex items-center justify-center transition-colors"
-              >
-                <Mail className="w-3.5 h-3.5" />
-              </a>
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="WhatsApp Crownbridge"
-                className="w-8 h-8 rounded-full bg-[#111A14] hover:bg-[#4A992D] text-white flex items-center justify-center transition-colors"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-              </a>
-              <Link
-                to="/contact"
-                aria-label="Campus Location"
-                className="w-8 h-8 rounded-full bg-[#111A14] hover:bg-[#4A992D] text-white flex items-center justify-center transition-colors"
-              >
-                <MapPin className="w-3.5 h-3.5" />
-              </Link>
+            {/* Column 2: Academics */}
+            <div className="lg:col-span-2 space-y-3.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A46D]">
+                Academics
+              </h3>
+              <ul className="space-y-2.5 text-xs sm:text-[13px] text-[#DCE6D8]/80">
+                <li>
+                  <Link to="/academics" className="hover:text-white transition-colors">
+                    AI &amp; 5-Language Program
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/classes" className="hover:text-white transition-colors">
+                    Classes &amp; Wings
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/learning-resources" className="hover:text-white transition-colors">
+                    NCERT Resources
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/downloads" className="hover:text-white transition-colors">
+                    Downloads &amp; Prospectus
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            {/* Column 3: School & Campus */}
+            <div className="lg:col-span-3 space-y-3.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A46D]">
+                School &amp; Campus
+              </h3>
+              <ul className="space-y-2.5 text-xs sm:text-[13px] text-[#DCE6D8]/80">
+                <li>
+                  <Link to="/about" className="hover:text-white transition-colors">
+                    About Crownbridge
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/facilities" className="hover:text-white transition-colors">
+                    Hostels &amp; Facilities
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/transport" className="hover:text-white transition-colors">
+                    Bus Routes &amp; Transport
+                  </Link>
+                </li>
+                {siteSettings.campusLifeActive !== false && (
+                  <li>
+                    <Link to="/gallery" className="hover:text-white transition-colors">
+                      Campus Life &amp; Gallery
+                    </Link>
+                  </li>
+                )}
+                <li>
+                  <Link to="/notices" className="hover:text-white transition-colors">
+                    Official Notice Board
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            {/* Column 4: Admissions & Contact */}
+            <div className="lg:col-span-3 space-y-3.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C5A46D]">
+                Admissions &amp; Campus Office
+              </h3>
+              <div className="space-y-2.5 text-xs sm:text-[13px] text-[#DCE6D8]/80 leading-relaxed">
+                <p>
+                  {siteSettings.locationAddress ||
+                    'Doimukh Road, behind SP Office, Nirjuli Village-I, Borum, Itanagar, Arunachal Pradesh 791109'}
+                </p>
+                <p>
+                  <a
+                    href={formatTelHref(siteSettings.contactPhone)}
+                    className="text-white font-medium hover:text-[#C5A46D] transition-colors"
+                  >
+                    {siteSettings.contactPhone || '+91 94360 27109'}
+                  </a>
+                </p>
+                <p>
+                  <a
+                    href={`mailto:${siteSettings.contactEmail}`}
+                    className="hover:text-white transition-colors"
+                  >
+                    {siteSettings.contactEmail || 'admissions@crownbridge.edu.in'}
+                  </a>
+                </p>
+              </div>
+              <div className="pt-1 flex flex-wrap items-center gap-3">
+                <Link
+                  to="/admissions"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#C5A46D] hover:text-white transition-colors"
+                >
+                  <span>Admissions Session {siteSettings.academicSession}</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
             </div>
           </div>
 
-          {/* Secondary Utility & Address Row */}
-          <div className="pt-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#647069]">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>© {new Date().getFullYear()} Crownbridge International School</span>
-              <span>·</span>
-              <span>{siteSettings.locationAddress || 'Doimukh Road, Nirjuli, Itanagar'}</span>
-              <span>·</span>
-              <a href={`tel:${siteSettings.contactPhone}`} className="hover:text-[#111A14]">
-                {siteSettings.contactPhone}
-              </a>
-            </div>
+          {/* Bottom Legal & Portals Row */}
+          <div className="pt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#DCE6D8]/65">
+            <p>
+              © {new Date().getFullYear()} {siteSettings.schoolName || 'Crownbridge International School'}. All rights reserved.
+            </p>
 
-            <div className="flex flex-wrap items-center gap-4">
-              {siteSettings.showResultsPortal && siteSettings.resultsPortalUrl && (
-                <a
-                  href={siteSettings.resultsPortalUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[#4A992D] hover:underline inline-flex items-center gap-1 font-medium"
-                >
-                  <span>Results Portal</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
-              {siteSettings.customNavButtonActive && siteSettings.customNavButtonName && (
-                <a
-                  href={siteSettings.customNavButtonUrl || '#'}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[#4A992D] hover:underline inline-flex items-center gap-1 font-medium"
-                >
-                  <span>{siteSettings.customNavButtonName}</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
+            <div className="flex flex-wrap items-center gap-5">
+              {siteSettings.showResultsPortal && siteSettings.resultsPortalUrl && (() => {
+                const internal = resolveInternalRoute(siteSettings.resultsPortalUrl);
+                if (internal) {
+                  return (
+                    <Link
+                      to={internal}
+                      className="text-[#C5A46D] hover:text-white inline-flex items-center gap-1 font-medium transition-colors"
+                    >
+                      <span>Results Portal</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </Link>
+                  );
+                }
+                const safeHref = resolveSafeUrl(siteSettings.resultsPortalUrl, '');
+                if (!safeHref) return null;
+                return (
+                  <a
+                    href={safeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#C5A46D] hover:text-white inline-flex items-center gap-1 font-medium transition-colors"
+                  >
+                    <span>Results Portal</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                );
+              })()}
+              {siteSettings.customNavButtonActive && siteSettings.customNavButtonName && (() => {
+                const internal = resolveInternalRoute(siteSettings.customNavButtonUrl);
+                if (internal) {
+                  return (
+                    <Link
+                      to={internal}
+                      className="text-[#C5A46D] hover:text-white inline-flex items-center gap-1 font-medium transition-colors"
+                    >
+                      <span>{siteSettings.customNavButtonName}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </Link>
+                  );
+                }
+                const safeHref = resolveSafeUrl(siteSettings.customNavButtonUrl, '');
+                if (!safeHref) return null;
+                return (
+                  <a
+                    href={safeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#C5A46D] hover:text-white inline-flex items-center gap-1 font-medium transition-colors"
+                  >
+                    <span>{siteSettings.customNavButtonName}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => setPrivacyModalOpen(true)}
-                className="hover:text-[#111A14] transition-colors cursor-pointer"
+                className="hover:text-white transition-colors cursor-pointer"
               >
                 Privacy Policy
               </button>
               <Link
                 to="/admin"
-                className="inline-flex items-center gap-1.5 text-[#4B5550] hover:text-[#111A14] font-medium transition-colors"
+                className="inline-flex items-center gap-1.5 text-[#DCE6D8]/80 hover:text-[#C5A46D] font-medium transition-colors"
               >
                 <Lock className="w-3.5 h-3.5" />
                 <span>Staff Portal</span>
