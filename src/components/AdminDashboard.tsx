@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   doc,
   setDoc,
@@ -10,16 +10,16 @@ import {
   collection,
   orderBy,
   getDoc,
-  getDocs,
+  limit,
 } from 'firebase/firestore';
 import {
   signInWithPopup,
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
   signOut,
   User,
 } from 'firebase/auth';
 import {
+  LayoutDashboard,
   Bell,
   Inbox,
   Settings,
@@ -30,9 +30,6 @@ import {
   Check,
   X,
   Database,
-  ArrowLeft,
-  ShieldAlert,
-  ShieldCheck,
   Globe,
   LogOut,
   ExternalLink,
@@ -41,24 +38,27 @@ import {
   EyeOff,
   Image as ImageIcon,
   Users,
-  UserPlus,
   Lock,
-  Key,
   Camera,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Layers,
   Sparkles,
   Download,
   BookOpen,
+  GraduationCap,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Phone,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   db,
   auth,
   googleProvider,
   BOOTSTRAPPED_ADMIN_EMAIL,
-  OperationType,
-  handleFirestoreError,
 } from '../firebase';
 import {
   NoticeItem,
@@ -68,6 +68,7 @@ import {
   AdmissionInquiryItem,
   AdminProfileItem,
   LearningResourceItem,
+  StudentResultItem,
   DEFAULT_NOTICES,
   DEFAULT_DOWNLOADS,
   DEFAULT_GALLERY,
@@ -76,6 +77,29 @@ import {
   DEFAULT_LEARNING_RESOURCES,
   SCHOOL_ASSETS,
 } from '../data/schoolData';
+import {
+  AdminModal,
+  ConfirmDialog,
+  EmptyState,
+  PaginationBar,
+  SearchInput,
+  StatusLabel,
+  ToastBanner,
+  formatAdminTimestamp,
+} from './admin/AdminUi';
+import { AdminLoginView, AdminAccessDeniedView } from './admin/AdminLoginView';
+import { AdminOverview, AdminModuleTab } from './admin/AdminOverview';
+import {
+  AdminStudentsSection,
+  StudentResultFormInput,
+} from './admin/AdminStudentsSection';
+import {
+  AdminPublicInfoSection,
+  AdminResultPortalSection,
+  AdminCustomButtonsSection,
+  AdminGeneralSettingsSection,
+  AdminUsersSection,
+} from './admin/AdminSettingsSection';
 
 interface AdminDashboardProps {
   user: User | null;
@@ -98,20 +122,28 @@ interface AdminDashboardProps {
   onSettingsSaved?: (settings: SiteSettingsData) => void;
 }
 
-type AdminTab =
-  | 'notices'
-  | 'downloads'
-  | 'learningResources'
-  | 'gallery'
-  | 'publicInfo'
-  | 'inquiries'
-  | 'resultPortal'
-  | 'customButtons'
-  | 'settings'
-  | 'users';
+const PAGE_SIZE = 8;
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64) || `item-${Date.now()}`;
+}
+
+function computeGrade(percentage: number): string {
+  if (percentage >= 91) return 'A1';
+  if (percentage >= 81) return 'A2';
+  if (percentage >= 71) return 'B1';
+  if (percentage >= 61) return 'B2';
+  if (percentage >= 51) return 'C1';
+  if (percentage >= 41) return 'C2';
+  if (percentage >= 33) return 'D';
+  return 'E';
+}
+
+interface PendingDeleteAction {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  run: () => Promise<void>;
 }
 
 export default function AdminDashboard({
@@ -134,18 +166,30 @@ export default function AdminDashboard({
   onLearningResourceSaved,
   onSettingsSaved,
 }: AdminDashboardProps) {
-  const [activeTab, setActiveTab] = useState<AdminTab>('notices');
-  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [activeTab, setActiveTab] = useState<AdminModuleTab>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+
+  const [statusBanner, setStatusBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [isSeeding, setIsSeeding] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
 
-  // Login Mode State: 'super' (Developer Google Sign In) vs 'college' (Staff Email/Password)
+  // Confirm Dialog for all destructive actions
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteAction | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  // Login Mode State
   const [loginMode, setLoginMode] = useState<'super' | 'college'>('college');
   const [staffEmail, setStaffEmail] = useState('');
   const [staffPassword, setStaffPassword] = useState('');
 
-  // Authorization strictly relies on real Firebase Auth.
-  // Purge any legacy client storage tokens to prevent client-side authorization bypass.
+  // Purge legacy client storage tokens
   useEffect(() => {
     try {
       localStorage.removeItem('cbis_staff_session');
@@ -157,20 +201,35 @@ export default function AdminDashboard({
     }
   }, []);
 
+  // Lock body scroll when mobile drawer is open
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mobileDrawerOpen]);
+
   const currentUser = user;
   const currentIsAdmin = Boolean(user && isAdmin);
-  const currentRole = adminRole;
-
-  // Effective Super Admin check: either logged in with developer bootstrapped email or role is super_admin
   const isSuperAdmin = Boolean(
     user && (user.email === BOOTSTRAPPED_ADMIN_EMAIL || adminRole === 'super_admin')
   );
 
-  // Inquiries state
+  // --- REAL-TIME FIRESTORE STATE ---
   const [inquiries, setInquiries] = useState<AdmissionInquiryItem[]>([]);
   const [inquiriesLoading, setInquiriesLoading] = useState(false);
-  const [inquiryFilter, setInquiryFilter] = useState<'all' | 'new' | 'contacted' | 'enrolled' | 'archived'>('all');
-  const [deletingInquiryId, setDeletingInquiryId] = useState<string | null>(null);
+  const [inquiryFilter, setInquiryFilter] = useState<
+    'all' | 'new' | 'contacted' | 'enrolled' | 'archived'
+  >('all');
+  const [inquirySearch, setInquirySearch] = useState('');
+  const [inquiryPage, setInquiryPage] = useState(1);
   const [deletedInquiryIds, setDeletedInquiryIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('cbis_deleted_inquiries');
@@ -180,7 +239,12 @@ export default function AdminDashboard({
     }
   });
 
-  // User Management state (Super Admin only)
+  // Student Result Records (real Firestore `results` collection)
+  const [studentResults, setStudentResults] = useState<StudentResultItem[]>([]);
+  const [resultsLoading, setResultsLoading] = useState(false);
+  const [savingResult, setSavingResult] = useState(false);
+
+  // Staff Admin Users state (Super Admin only)
   const [deletedStaffIds, setDeletedStaffIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('cbis_deleted_staff');
@@ -190,23 +254,29 @@ export default function AdminDashboard({
     }
   });
   const [adminUsers, setAdminUsers] = useState<AdminProfileItem[]>(DEFAULT_STAFF_ACCOUNTS);
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
   const [editingStaffUid, setEditingStaffUid] = useState<string | null>(null);
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserName, setNewUserName] = useState('');
   const [newUserActive, setNewUserActive] = useState(true);
-  const [deletingStaffUid, setDeletingStaffUid] = useState<string | null>(null);
   const [userCreating, setUserCreating] = useState(false);
 
-  // Notice form state
+  // --- NOTICE MANAGEMENT STATE (MODAL + SEARCH + FILTER + PAGINATION) ---
+  const [noticeModalOpen, setNoticeModalOpen] = useState(false);
   const [editingNoticeId, setEditingNoticeId] = useState<string | null>(null);
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeCategory, setNoticeCategory] = useState<NoticeItem['category']>('Admissions');
   const [noticeDateLabel, setNoticeDateLabel] = useState('October 2026');
   const [noticeContent, setNoticeContent] = useState('');
   const [noticeImportant, setNoticeImportant] = useState(true);
-  const [deletingNoticeId, setDeletingNoticeId] = useState<string | null>(null);
+  const [savingNotice, setSavingNotice] = useState(false);
+  const [noticeSearch, setNoticeSearch] = useState('');
+  const [noticeFilterCat, setNoticeFilterCat] = useState('All');
+  const [noticeFilterPriority, setNoticeFilterPriority] = useState<'all' | 'urgent' | 'standard'>('all');
+  const [noticePage, setNoticePage] = useState(1);
 
-  // Downloads / PDF form state
+  // --- PDF DOWNLOADS STATE (MODAL + SEARCH + FILTER + PAGINATION) ---
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [editingDownloadId, setEditingDownloadId] = useState<string | null>(null);
   const [downloadTitle, setDownloadTitle] = useState('');
   const [downloadCategory, setDownloadCategory] = useState<DownloadDocItem['category']>('Forms');
@@ -214,9 +284,14 @@ export default function AdminDashboard({
   const [downloadUrl, setDownloadUrl] = useState('');
   const [downloadActive, setDownloadActive] = useState(true);
   const [downloadSortOrder, setDownloadSortOrder] = useState(1);
-  const [deletingDownloadId, setDeletingDownloadId] = useState<string | null>(null);
+  const [savingDownload, setSavingDownload] = useState(false);
+  const [downloadSearch, setDownloadSearch] = useState('');
+  const [downloadFilterCat, setDownloadFilterCat] = useState('All');
+  const [downloadFilterStatus, setDownloadFilterStatus] = useState<'all' | 'published' | 'draft'>('all');
+  const [downloadPage, setDownloadPage] = useState(1);
 
-  // Learning Resources form state
+  // --- LEARNING RESOURCES STATE (MODAL + SEARCH + FILTER + PAGINATION) ---
+  const [resourceModalOpen, setResourceModalOpen] = useState(false);
   const [editingResourceId, setEditingResourceId] = useState<string | null>(null);
   const [resTitle, setResTitle] = useState('');
   const [resClassLevel, setResClassLevel] = useState('All Classes');
@@ -227,12 +302,14 @@ export default function AdminDashboard({
   const [resDescription, setResDescription] = useState('');
   const [resActive, setResActive] = useState(true);
   const [resSortOrder, setResSortOrder] = useState(1);
-  const [deletingResourceId, setDeletingResourceId] = useState<string | null>(null);
   const [savingResource, setSavingResource] = useState(false);
   const [resAdminSearch, setResAdminSearch] = useState('');
   const [resAdminFilterClass, setResAdminFilterClass] = useState('All');
+  const [resAdminFilterStatus, setResAdminFilterStatus] = useState<'all' | 'published' | 'draft'>('all');
+  const [resourcePage, setResourcePage] = useState(1);
 
-  // Campus Life & Gallery form state
+  // --- CAMPUS GALLERY STATE (MODAL + SEARCH + FILTER + PAGINATION) ---
+  const [galleryModalOpen, setGalleryModalOpen] = useState(false);
   const [editingGalleryId, setEditingGalleryId] = useState<string | null>(null);
   const [galleryTitle, setGalleryTitle] = useState('');
   const [galleryCategory, setGalleryCategory] = useState<GalleryItem['category']>('Events');
@@ -244,25 +321,26 @@ export default function AdminDashboard({
   const [galleryDescription, setGalleryDescription] = useState('');
   const [galleryActive, setGalleryActive] = useState(true);
   const [gallerySortOrder, setGallerySortOrder] = useState(1);
-  const [deletingGalleryId, setDeletingGalleryId] = useState<string | null>(null);
   const [savingGallery, setSavingGallery] = useState(false);
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
+  const [gallerySearch, setGallerySearch] = useState('');
+  const [galleryFilterCat, setGalleryFilterCat] = useState('All');
+  const [galleryFilterStatus, setGalleryFilterStatus] = useState<'all' | 'published' | 'draft'>('all');
+  const [galleryPage, setGalleryPage] = useState(1);
 
   // Site settings form state
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData>(siteSettings);
-
   useEffect(() => {
     setSettingsForm(siteSettings);
   }, [siteSettings]);
 
-  // Real-time listener for admission inquiries (merges Firestore + local fallback inquiries)
+  // --- FIRESTORE LISTENERS ---
   useEffect(() => {
     if (!currentUser || !currentIsAdmin) {
       setInquiries([]);
       return;
     }
 
-    // Clean up any legacy offline inquiry PII from localStorage to protect parent privacy
     try {
       localStorage.removeItem('cbis_offline_inquiries');
     } catch {
@@ -270,7 +348,7 @@ export default function AdminDashboard({
     }
 
     setInquiriesLoading(true);
-    const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'));
+    const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'), limit(200));
     const unsub = onSnapshot(
       q,
       (snapshot) => {
@@ -289,14 +367,39 @@ export default function AdminDashboard({
     return () => unsub();
   }, [currentUser, currentIsAdmin]);
 
-  // Real-time listener for Registered Staff Administrators from Firestore
+  useEffect(() => {
+    if (!currentUser || !currentIsAdmin) {
+      setStudentResults([]);
+      return;
+    }
+
+    setResultsLoading(true);
+    const q = query(collection(db, 'results'), limit(200));
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const rows: StudentResultItem[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<StudentResultItem, 'id'>),
+        }));
+        setStudentResults(rows);
+        setResultsLoading(false);
+      },
+      (error) => {
+        setResultsLoading(false);
+        console.warn('Results listener error:', error);
+      }
+    );
+    return () => unsub();
+  }, [currentUser, currentIsAdmin]);
+
   useEffect(() => {
     if (!currentUser || !isSuperAdmin) {
       setAdminUsers(DEFAULT_STAFF_ACCOUNTS);
       return;
     }
 
-    const q = query(collection(db, 'admins'));
+    const q = query(collection(db, 'admins'), limit(100));
     const unsub = onSnapshot(
       q,
       (snapshot) => {
@@ -314,7 +417,6 @@ export default function AdminDashboard({
           };
         });
 
-        // Merge defaults with firestore records
         const map = new Map<string, AdminProfileItem>();
         for (const def of DEFAULT_STAFF_ACCOUNTS) {
           map.set(def.uid, def);
@@ -337,32 +439,37 @@ export default function AdminDashboard({
   const showMessage = (type: 'success' | 'error', text: string) => {
     setStatusBanner({ type, text });
     setTimeout(() => {
-      setStatusBanner(null);
-    }, 5000);
+      setStatusBanner((prev) => (prev?.text === text ? null : prev));
+    }, 5500);
   };
 
-  // Google Login for Super Admin / Website Developer
+  const executeConfirmedDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleteBusy(true);
+    try {
+      await pendingDelete.run();
+      setPendingDelete(null);
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  // --- AUTH HANDLERS ---
   const handleGoogleLogin = async () => {
     setAuthLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
       showMessage('success', 'Main Administrator signed in successfully.');
     } catch (err) {
-      showMessage('error', err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
+      showMessage(
+        'error',
+        err instanceof Error ? err.message : 'Sign-in cancelled or failed.'
+      );
     } finally {
       setAuthLoading(false);
     }
   };
 
-  // Active non-deleted staff accounts list
-  const managedStaffList = adminUsers.filter(
-    (adm) =>
-      !deletedStaffIds.includes(adm.uid) &&
-      adm.email !== BOOTSTRAPPED_ADMIN_EMAIL &&
-      adm.role !== 'super_admin'
-  );
-
-  // College Staff User ID / Email & Password Login with Firebase Authentication
   const handleStaffLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const rawInput = staffEmail.trim();
@@ -384,10 +491,10 @@ export default function AdminDashboard({
       if (!cred.user.emailVerified && cred.user.email !== BOOTSTRAPPED_ADMIN_EMAIL) {
         showMessage(
           'error',
-          'Notice: Staff email address must be verified. Please check your inbox or ask the Master Administrator.'
+          'Staff email address must be verified before accessing administrative records.'
         );
       } else {
-        showMessage('success', `College Administration authenticated successfully (${cred.user.email}).`);
+        showMessage('success', `Signed in successfully (${cred.user.email}).`);
       }
     } catch (err: unknown) {
       const authErr = err as { code?: string; message?: string };
@@ -396,7 +503,7 @@ export default function AdminDashboard({
         authErr.code === 'auth/wrong-password' ||
         authErr.code === 'auth/invalid-credential'
       ) {
-        showMessage('error', 'Invalid Staff credentials. Please verify your Staff Email/User ID and password.');
+        showMessage('error', 'Invalid Staff credentials. Please check your User ID and password.');
       } else if (authErr.code === 'auth/user-disabled') {
         showMessage('error', 'This staff account has been disabled in Firebase Authentication.');
       } else {
@@ -408,6 +515,7 @@ export default function AdminDashboard({
   };
 
   const handleLogout = async () => {
+    setProfileMenuOpen(false);
     try {
       sessionStorage.removeItem('cbis_staff_session');
       localStorage.removeItem('cbis_staff_session');
@@ -420,31 +528,42 @@ export default function AdminDashboard({
     showMessage('success', 'Signed out of Admin Portal safely.');
   };
 
-  const resetStaffForm = () => {
+  // --- STAFF USER HANDLERS ---
+  const managedStaffList = useMemo(
+    () =>
+      adminUsers.filter(
+        (adm) =>
+          !deletedStaffIds.includes(adm.uid) &&
+          adm.email !== BOOTSTRAPPED_ADMIN_EMAIL &&
+          adm.role !== 'super_admin'
+      ),
+    [adminUsers, deletedStaffIds]
+  );
+
+  const openAddStaffModal = () => {
     setEditingStaffUid(null);
     setNewUserName('');
     setNewUserEmail('');
     setNewUserActive(true);
+    setStaffModalOpen(true);
   };
 
-  const handleEditStaffSelect = (staff: AdminProfileItem) => {
+  const openEditStaffModal = (staff: AdminProfileItem) => {
     setEditingStaffUid(staff.uid);
     setNewUserName(staff.name);
     setNewUserEmail(staff.userId || staff.email);
     setNewUserActive(staff.isActive !== false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setStaffModalOpen(true);
   };
 
-  // Super Admin: Create or Update a College Administration Staff Account in Firestore
   const handleCreateCollegeAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSuperAdmin) {
-      showMessage('error', 'Only the Main Administrator has permission to manage staff accounts.');
+      showMessage('error', 'Only the Super Administrator can manage staff accounts.');
       return;
     }
     const rawIdOrEmail = newUserEmail.trim();
     const name = newUserName.trim() || 'College Staff Administrator';
-
     if (!rawIdOrEmail) {
       showMessage('error', 'Please enter a valid Staff User ID or Email.');
       return;
@@ -462,7 +581,6 @@ export default function AdminDashboard({
 
     setUserCreating(true);
     const targetUid = editingStaffUid || sanitizeId(`staff-${cleanUserId.toLowerCase()}`);
-
     const staffRecord: AdminProfileItem = {
       uid: targetUid,
       userId: cleanUserId,
@@ -473,7 +591,6 @@ export default function AdminDashboard({
       createdAt: new Date().toISOString(),
     };
 
-    // Un-delete if previously deleted
     if (deletedStaffIds.includes(targetUid)) {
       const updatedDeleted = deletedStaffIds.filter((id) => id !== targetUid);
       setDeletedStaffIds(updatedDeleted);
@@ -483,12 +600,6 @@ export default function AdminDashboard({
         // ignore
       }
     }
-
-    // Update local state immediately
-    setAdminUsers((prev) => {
-      const idx = prev.findIndex((u) => u.uid === targetUid);
-      return idx >= 0 ? prev.map((u, i) => (i === idx ? staffRecord : u)) : [staffRecord, ...prev];
-    });
 
     try {
       const staffRef = doc(db, 'admins', targetUid);
@@ -515,27 +626,28 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
+      setAdminUsers((prev) => {
+        const idx = prev.findIndex((u) => u.uid === targetUid);
+        return idx >= 0 ? prev.map((u, i) => (i === idx ? staffRecord : u)) : [staffRecord, ...prev];
+      });
+      setStaffModalOpen(false);
       showMessage(
         'success',
         editingStaffUid
-          ? `Updated staff permissions for "${name}" (User ID: ${cleanUserId}).`
-          : `Created staff role profile for "${name}" (Email: ${normalizedEmail}). Note: Ensure the corresponding user is registered in Firebase Authentication Console.`
+          ? `Updated staff permissions for "${name}".`
+          : `Created staff profile for "${name}" (${normalizedEmail}).`
       );
     } catch (err) {
       console.error('Error saving staff profile:', err);
       showMessage('error', 'Failed to save staff profile in Firestore.');
     } finally {
       setUserCreating(false);
-      resetStaffForm();
     }
   };
 
-  // Super Admin: Toggle Enable / Disable Staff Account
   const handleToggleStaffActive = async (staff: AdminProfileItem) => {
     if (!isSuperAdmin) return;
     const nextActive = staff.isActive === false;
-    const updatedStaff: AdminProfileItem = { ...staff, isActive: nextActive };
-
     try {
       const staffRef = doc(db, 'admins', staff.uid);
       const existingSnap = await getDoc(staffRef);
@@ -556,10 +668,12 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
-      setAdminUsers((prev) => prev.map((u) => (u.uid === staff.uid ? updatedStaff : u)));
+      setAdminUsers((prev) =>
+        prev.map((u) => (u.uid === staff.uid ? { ...u, isActive: nextActive } : u))
+      );
       showMessage(
         'success',
-        `Staff account "${staff.name}" is now ${nextActive ? 'ACTIVE (Allowed)' : 'DISABLED (Suspended)'}.`
+        `Staff account "${staff.name}" is now ${nextActive ? 'Active' : 'Disabled'}.`
       );
     } catch (err) {
       console.error('Toggle active error:', err);
@@ -567,36 +681,38 @@ export default function AdminDashboard({
     }
   };
 
-  // Super Admin: Delete / Revoke a Staff Account
-  const handleDeleteAdminAccount = async (adminId: string) => {
-    if (!isSuperAdmin) {
-      showMessage('error', 'Only the Main Administrator can modify administrator permissions.');
-      return;
-    }
-    setDeletingStaffUid(null);
-    setDeletedStaffIds((prev) => {
-      const updated = Array.from(new Set([...prev, adminId]));
-      try {
-        localStorage.setItem('cbis_deleted_staff', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
+  const requestDeleteStaff = (staff: AdminProfileItem) => {
+    setPendingDelete({
+      title: 'Delete Staff Administrator?',
+      description: `This will permanently revoke dashboard access for "${staff.name}" (${staff.userId || staff.email}).`,
+      confirmLabel: 'Delete Staff Account',
+      run: async () => {
+        if (!isSuperAdmin) return;
+        setDeletedStaffIds((prev) => {
+          const updated = Array.from(new Set([...prev, staff.uid]));
+          try {
+            localStorage.setItem('cbis_deleted_staff', JSON.stringify(updated));
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
+        setAdminUsers((prev) => prev.filter((u) => u.uid !== staff.uid));
+        try {
+          await deleteDoc(doc(db, 'admins', staff.uid));
+          showMessage('success', `Staff account "${staff.name}" deleted.`);
+        } catch (err) {
+          console.error('Delete staff doc error:', err);
+          showMessage('error', 'Could not delete staff document from Firestore.');
+        }
+      },
     });
-    setAdminUsers((prev) => prev.filter((u) => u.uid !== adminId));
-    try {
-      await deleteDoc(doc(db, 'admins', adminId));
-      showMessage('success', 'Staff account deleted from Firestore.');
-    } catch (err) {
-      console.error('Delete staff doc error:', err);
-      showMessage('error', 'Could not delete staff document from Firestore.');
-    }
   };
 
-  // 1-Click Sync Default Data to Firestore (Super Admin only)
+  // --- SEED DEFAULTS ---
   const handleSeedDatabase = async () => {
     if (!user || !isSuperAdmin) {
-      showMessage('error', 'Only the Main Administrator can trigger database sync.');
+      showMessage('error', 'Only the Super Administrator can trigger database sync.');
       return;
     }
     setIsSeeding(true);
@@ -656,8 +772,8 @@ export default function AdminDashboard({
         updatedAt: serverTimestamp(),
       });
 
-      showMessage('success', 'Official notices, downloads, and school settings synced successfully.');
-    } catch (error) {
+      showMessage('success', 'Official notices, downloads, and school settings synced to Firestore.');
+    } catch {
       showMessage('error', 'Failed to sync default data. Please check permissions.');
     } finally {
       setIsSeeding(false);
@@ -665,13 +781,24 @@ export default function AdminDashboard({
   };
 
   // --- NOTICE HANDLERS ---
-  const resetNoticeForm = () => {
+  const openAddNoticeModal = () => {
     setEditingNoticeId(null);
     setNoticeTitle('');
     setNoticeCategory('Admissions');
     setNoticeDateLabel('October 2026');
     setNoticeContent('');
-    setNoticeImportant(true);
+    setNoticeImportant(false);
+    setNoticeModalOpen(true);
+  };
+
+  const openEditNoticeModal = (item: NoticeItem) => {
+    setEditingNoticeId(item.id);
+    setNoticeTitle(item.title);
+    setNoticeCategory(item.category);
+    setNoticeDateLabel(item.dateLabel);
+    setNoticeContent(item.content);
+    setNoticeImportant(item.isImportant);
+    setNoticeModalOpen(true);
   };
 
   const handleSaveNotice = async (e: React.FormEvent) => {
@@ -682,13 +809,14 @@ export default function AdminDashboard({
     }
     const cleanTitle = noticeTitle.trim().slice(0, 160);
     const cleanContent = noticeContent.trim().slice(0, 2000);
-    const cleanDate = noticeDateLabel.trim().slice(0, 40) || 'Academic Session 2027-28';
+    const cleanDate = noticeDateLabel.trim().slice(0, 40) || `Session ${siteSettings.academicSession}`;
 
     if (!cleanTitle || !cleanContent) {
-      showMessage('error', 'Please provide both headline and content.');
+      showMessage('error', 'Please provide both headline and notice details.');
       return;
     }
 
+    setSavingNotice(true);
     const docId = editingNoticeId || sanitizeId(`notice-${Date.now()}`);
     const noticeData: NoticeItem = {
       id: docId,
@@ -724,44 +852,43 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
-      if (onNoticeSaved) {
-        onNoticeSaved(noticeData);
-      }
-      resetNoticeForm();
-      showMessage('success', editingNoticeId ? 'Notice updated permanently in cloud.' : 'New notice published to Notice Board.');
-    } catch (error: any) {
-      console.error('Save notice cloud error:', error);
-      showMessage('error', `Cloud write failed: ${error?.message || 'Could not save to database'}. UI change blocked.`);
+      onNoticeSaved?.(noticeData);
+      setNoticeModalOpen(false);
+      showMessage(
+        'success',
+        editingNoticeId
+          ? 'Notice updated permanently in cloud database.'
+          : 'New notice published to Notice Board.'
+      );
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Could not save to database';
+      showMessage('error', `Cloud write failed: ${msg}`);
+    } finally {
+      setSavingNotice(false);
     }
   };
 
-  const handleEditNoticeSelect = (item: NoticeItem) => {
-    setEditingNoticeId(item.id);
-    setNoticeTitle(item.title);
-    setNoticeCategory(item.category);
-    setNoticeDateLabel(item.dateLabel);
-    setNoticeContent(item.content);
-    setNoticeImportant(item.isImportant);
+  const requestDeleteNotice = (item: NoticeItem) => {
+    setPendingDelete({
+      title: 'Delete Official Notice?',
+      description: `Permanently delete "${item.title}" from the school notice board? This cannot be undone.`,
+      confirmLabel: 'Delete Notice',
+      run: async () => {
+        if (!currentUser || !currentIsAdmin) return;
+        try {
+          await deleteDoc(doc(db, 'notices', item.id));
+          onNoticeDeleted?.(item.id);
+          showMessage('success', 'Notice deleted permanently from Firestore.');
+        } catch (error: unknown) {
+          const msg = error instanceof Error ? error.message : 'Database error';
+          showMessage('error', `Cloud delete failed: ${msg}`);
+        }
+      },
+    });
   };
 
-  const handleDeleteNotice = async (id: string) => {
-    if (!currentUser || !currentIsAdmin) return;
-    try {
-      await deleteDoc(doc(db, 'notices', id));
-      if (onNoticeDeleted) {
-        onNoticeDeleted(id);
-      }
-      setDeletingNoticeId(null);
-      showMessage('success', 'Notification deleted permanently from cloud database.');
-    } catch (error: any) {
-      console.error('Delete notice error:', error);
-      setDeletingNoticeId(null);
-      showMessage('error', `Cloud delete failed: ${error?.message || 'Could not delete from database'}. UI change blocked.`);
-    }
-  };
-
-  // --- DOWNLOADS / PDF HANDLERS ---
-  const resetDownloadForm = () => {
+  // --- PDF DOWNLOADS HANDLERS ---
+  const openAddDownloadModal = () => {
     setEditingDownloadId(null);
     setDownloadTitle('');
     setDownloadCategory('Forms');
@@ -769,33 +896,40 @@ export default function AdminDashboard({
     setDownloadUrl('');
     setDownloadActive(true);
     setDownloadSortOrder(downloads.length + 1);
+    setDownloadModalOpen(true);
   };
 
-  // Allow uploading a PDF directly from phone or computer
+  const openEditDownloadModal = (item: DownloadDocItem) => {
+    setEditingDownloadId(item.id);
+    setDownloadTitle(item.title);
+    setDownloadCategory(item.category);
+    setDownloadSize(item.fileSize);
+    setDownloadUrl(item.fileUrl || '');
+    setDownloadActive(item.isActive !== false);
+    setDownloadSortOrder(item.sortOrder ?? item.order ?? 1);
+    setDownloadModalOpen(true);
+  };
+
   const handlePdfFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     if (file.size > 15 * 1024 * 1024) {
-      showMessage('error', 'File size exceeds 15 MB. Please choose a smaller PDF or provide a web link.');
+      showMessage('error', 'File size exceeds 15 MB. Please choose a smaller PDF or use a URL.');
       return;
     }
-
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
     const sizeKb = Math.round(file.size / 1024);
     const formattedSize = file.size > 1024 * 1024 ? `PDF · ${sizeMb} MB` : `PDF · ${sizeKb} KB`;
     setDownloadSize(formattedSize);
-
     if (!downloadTitle.trim()) {
       const rawName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
       setDownloadTitle(rawName.charAt(0).toUpperCase() + rawName.slice(1));
     }
-
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setDownloadUrl(reader.result);
-        showMessage('success', `Loaded "${file.name}" (${formattedSize}). Click "Add to Downloads Page" to publish!`);
+        showMessage('success', `Loaded "${file.name}" (${formattedSize}). Save to publish.`);
       }
     };
     reader.readAsDataURL(file);
@@ -803,11 +937,7 @@ export default function AdminDashboard({
 
   const handleSaveDownload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !currentIsAdmin) {
-      showMessage('error', 'Administrator permissions required to add downloads.');
-      return;
-    }
-
+    if (!currentUser || !currentIsAdmin) return;
     const cleanTitle = downloadTitle.trim().slice(0, 160);
     const cleanSize = downloadSize.trim().slice(0, 60) || 'PDF · 450 KB';
     const cleanUrl = downloadUrl.trim().slice(0, 2000000) || '#';
@@ -823,10 +953,11 @@ export default function AdminDashboard({
       lowerUrl.startsWith('vbscript:') ||
       (lowerUrl.startsWith('data:') && !lowerUrl.startsWith('data:application/pdf;base64,'))
     ) {
-      showMessage('error', 'Unsupported or unsafe document URL. Use an https:// link, /assets path, or uploaded PDF.');
+      showMessage('error', 'Unsupported document URL. Use an https:// link, /assets path, or PDF upload.');
       return;
     }
 
+    setSavingDownload(true);
     const docId = editingDownloadId || sanitizeId(`dl-${Date.now()}`);
     const sortOrderNum = Math.min(1000, Math.max(0, Number(downloadSortOrder) || 1));
     const itemData: DownloadDocItem = {
@@ -868,15 +999,17 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
-
-      if (onDownloadSaved) {
-        onDownloadSaved(itemData);
-      }
-      resetDownloadForm();
-      showMessage('success', editingDownloadId ? 'Document updated permanently in cloud.' : `"${cleanTitle}" added to Downloads page.`);
-    } catch (error: any) {
-      console.error('Firestore save download error:', error);
-      showMessage('error', `Cloud write failed: ${error?.message || 'Could not save to database'}. UI change blocked.`);
+      onDownloadSaved?.(itemData);
+      setDownloadModalOpen(false);
+      showMessage(
+        'success',
+        editingDownloadId ? 'PDF document updated permanently.' : `"${cleanTitle}" added to Downloads.`
+      );
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Could not save to database';
+      showMessage('error', `Cloud write failed: ${msg}`);
+    } finally {
+      setSavingDownload(false);
     }
   };
 
@@ -904,34 +1037,35 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
-      if (onDownloadSaved) {
-        onDownloadSaved({ ...item, isActive: nextActive });
-      }
-      showMessage('success', `"${item.title}" is now ${nextActive ? 'ACTIVE' : 'HIDDEN'}.`);
-    } catch (error: any) {
-      console.error('Toggle download error:', error);
-      showMessage('error', `Cloud update failed: ${error?.message || 'Database error'}. UI change blocked.`);
+      onDownloadSaved?.({ ...item, isActive: nextActive });
+      showMessage('success', `"${item.title}" set to ${nextActive ? 'Published' : 'Draft'}.`);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Database error';
+      showMessage('error', `Cloud update failed: ${msg}`);
     }
   };
 
-  const handleDeleteDownload = async (id: string) => {
-    if (!currentUser || !currentIsAdmin) return;
-    try {
-      await deleteDoc(doc(db, 'downloads', id));
-      if (onDownloadDeleted) {
-        onDownloadDeleted(id);
-      }
-      setDeletingDownloadId(null);
-      showMessage('success', 'PDF document deleted permanently from cloud database.');
-    } catch (error: any) {
-      console.error('Delete download error:', error);
-      setDeletingDownloadId(null);
-      showMessage('error', `Cloud delete failed: ${error?.message || 'Could not delete from database'}. UI change blocked.`);
-    }
+  const requestDeleteDownload = (item: DownloadDocItem) => {
+    setPendingDelete({
+      title: 'Delete PDF Document?',
+      description: `Permanently delete "${item.title}" from the school Downloads library?`,
+      confirmLabel: 'Delete Document',
+      run: async () => {
+        if (!currentUser || !currentIsAdmin) return;
+        try {
+          await deleteDoc(doc(db, 'downloads', item.id));
+          onDownloadDeleted?.(item.id);
+          showMessage('success', 'PDF document deleted permanently.');
+        } catch (error: unknown) {
+          const msg = error instanceof Error ? error.message : 'Database error';
+          showMessage('error', `Cloud delete failed: ${msg}`);
+        }
+      },
+    });
   };
 
-  // --- LEARNING RESOURCE HANDLERS ---
-  const resetResourceForm = () => {
+  // --- LEARNING RESOURCES HANDLERS ---
+  const openAddResourceModal = () => {
     setEditingResourceId(null);
     setResTitle('');
     setResClassLevel('All Classes');
@@ -941,10 +1075,11 @@ export default function AdminDashboard({
     setResOfficialSource('NCERT Portal');
     setResDescription('');
     setResActive(true);
-    setResSortOrder(1);
+    setResSortOrder(learningResources.length + 1);
+    setResourceModalOpen(true);
   };
 
-  const handleEditResourceSelect = (item: LearningResourceItem) => {
+  const openEditResourceModal = (item: LearningResourceItem) => {
     setEditingResourceId(item.id);
     setResTitle(item.title);
     setResClassLevel(item.classLevel || 'All Classes');
@@ -955,13 +1090,12 @@ export default function AdminDashboard({
     setResDescription(item.description || '');
     setResActive(item.isActive !== false);
     setResSortOrder(item.sortOrder || 1);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setResourceModalOpen(true);
   };
 
   const handleToggleResourceActive = async (item: LearningResourceItem) => {
     if (!currentUser || !currentIsAdmin) return;
-    const nextActive = !item.isActive;
-    const updated: LearningResourceItem = { ...item, isActive: nextActive };
+    const nextActive = item.isActive === false;
     try {
       const resourceRef = doc(db, 'learning_resources', item.id);
       const existingSnap = await getDoc(resourceRef);
@@ -986,50 +1120,29 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
-      if (onLearningResourceSaved) {
-        onLearningResourceSaved(updated);
-      }
-      showMessage('success', `"${item.title}" is now ${nextActive ? 'LIVE' : 'HIDDEN'}.`);
-    } catch (error: any) {
-      console.error('Toggle resource error:', error);
-      showMessage('error', `Cloud update failed: ${error?.message || 'Database error'}. UI change blocked.`);
-    }
-  };
-
-  const handleDeleteResource = async (id: string) => {
-    if (!currentUser || !currentIsAdmin) return;
-    try {
-      await deleteDoc(doc(db, 'learning_resources', id));
-      if (onLearningResourceDeleted) {
-        onLearningResourceDeleted(id);
-      }
-      setDeletingResourceId(null);
-      showMessage('success', 'Learning resource removed permanently from cloud database.');
-    } catch (error: any) {
-      console.error('Delete resource error:', error);
-      setDeletingResourceId(null);
-      showMessage('error', `Cloud delete failed: ${error?.message || 'Could not delete from database'}. UI change blocked.`);
+      onLearningResourceSaved?.({ ...item, isActive: nextActive });
+      showMessage('success', `"${item.title}" set to ${nextActive ? 'Published' : 'Draft'}.`);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Database error';
+      showMessage('error', `Cloud update failed: ${msg}`);
     }
   };
 
   const handleSaveResource = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !currentIsAdmin) {
-      showMessage('error', 'Administrator permissions required to save learning resources.');
-      return;
-    }
+    if (!currentUser || !currentIsAdmin) return;
     const cleanTitle = resTitle.trim().slice(0, 200);
     const cleanUrl = resUrl.trim().slice(0, 1000);
-    if (!cleanTitle) {
-      showMessage('error', 'Please enter a resource title.');
-      return;
-    }
-    if (!cleanUrl) {
-      showMessage('error', 'Please enter a valid URL.');
+    if (!cleanTitle || !cleanUrl) {
+      showMessage('error', 'Please enter both resource title and URL.');
       return;
     }
     const lowerResUrl = cleanUrl.toLowerCase();
-    if (lowerResUrl.startsWith('javascript:') || lowerResUrl.startsWith('vbscript:') || lowerResUrl.startsWith('data:')) {
+    if (
+      lowerResUrl.startsWith('javascript:') ||
+      lowerResUrl.startsWith('vbscript:') ||
+      lowerResUrl.startsWith('data:')
+    ) {
       showMessage('error', 'Please enter a valid https:// or internal /assets resource URL.');
       return;
     }
@@ -1085,17 +1198,37 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
-      if (onLearningResourceSaved) {
-        onLearningResourceSaved(payload);
-      }
-      resetResourceForm();
-      showMessage('success', editingResourceId ? 'Learning resource updated permanently in cloud.' : 'New learning resource added.');
-    } catch (error: any) {
-      console.error('Save resource error:', error);
-      showMessage('error', `Cloud write failed: ${error?.message || 'Could not save to database'}. UI change blocked.`);
+      onLearningResourceSaved?.(payload);
+      setResourceModalOpen(false);
+      showMessage(
+        'success',
+        editingResourceId ? 'Learning resource updated permanently.' : 'New learning resource added.'
+      );
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Database error';
+      showMessage('error', `Cloud write failed: ${msg}`);
     } finally {
       setSavingResource(false);
     }
+  };
+
+  const requestDeleteResource = (item: LearningResourceItem) => {
+    setPendingDelete({
+      title: 'Delete Learning Resource?',
+      description: `Permanently remove "${item.title}" from the CBSE & NCERT Study Hub?`,
+      confirmLabel: 'Delete Resource',
+      run: async () => {
+        if (!currentUser || !currentIsAdmin) return;
+        try {
+          await deleteDoc(doc(db, 'learning_resources', item.id));
+          onLearningResourceDeleted?.(item.id);
+          showMessage('success', 'Learning resource deleted permanently.');
+        } catch (error: unknown) {
+          const msg = error instanceof Error ? error.message : 'Database error';
+          showMessage('error', `Cloud delete failed: ${msg}`);
+        }
+      },
+    });
   };
 
   const handleSeedDefaultResources = async () => {
@@ -1117,10 +1250,7 @@ export default function AdminDashboard({
           sortOrder: Math.min(1000, Math.max(0, Number(res.sortOrder) || 1)),
         };
         if (existingSnap.exists()) {
-          await updateDoc(resourceRef, {
-            ...baseFields,
-            updatedAt: serverTimestamp(),
-          });
+          await updateDoc(resourceRef, { ...baseFields, updatedAt: serverTimestamp() });
         } else {
           await setDoc(resourceRef, {
             ...baseFields,
@@ -1129,21 +1259,18 @@ export default function AdminDashboard({
             updatedAt: serverTimestamp(),
           });
         }
-        if (onLearningResourceSaved) {
-          onLearningResourceSaved(res);
-        }
+        onLearningResourceSaved?.(res);
       }
-      showMessage('success', 'Official NCERT & CBSE learning resources synced to database.');
-    } catch (err) {
-      console.error('Seed learning resources error:', err);
-      showMessage('error', 'Failed to seed learning resources.');
+      showMessage('success', 'Verified NCERT & CBSE resources synced to Firestore.');
+    } catch {
+      showMessage('error', 'Failed to sync learning resources.');
     } finally {
       setIsSeeding(false);
     }
   };
 
-  // --- CAMPUS LIFE GALLERY HANDLERS ---
-  const resetGalleryForm = () => {
+  // --- GALLERY HANDLERS ---
+  const openAddGalleryModal = () => {
     setEditingGalleryId(null);
     setGalleryTitle('');
     setGalleryCategory('Events');
@@ -1154,15 +1281,16 @@ export default function AdminDashboard({
     setGalleryBulkUrls('');
     setGalleryDescription('');
     setGalleryActive(true);
-    setGallerySortOrder(1);
+    setGallerySortOrder(gallery.length + 1);
     setPreviewSlideIdx(0);
+    setGalleryModalOpen(true);
   };
 
-  const handleEditGallery = (item: GalleryItem) => {
+  const openEditGalleryModal = (item: GalleryItem) => {
     setEditingGalleryId(item.id);
     setGalleryTitle(item.title);
     setGalleryCategory(item.category);
-    setGalleryDateLabel(item.dateLabel || 'Session 2027-28');
+    setGalleryDateLabel(item.dateLabel || `Session ${siteSettings.academicSession}`);
     setGalleryType(item.type || 'single');
     setGalleryImageUrl(item.imageUrl || '');
     if (item.imageUrls && item.imageUrls.length > 0) {
@@ -1176,12 +1304,12 @@ export default function AdminDashboard({
     setGalleryActive(item.isActive !== false);
     setGallerySortOrder(item.sortOrder || 1);
     setPreviewSlideIdx(0);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setGalleryModalOpen(true);
   };
 
   const handleToggleGalleryActive = async (item: GalleryItem) => {
     if (!currentUser || !currentIsAdmin) return;
-    const nextActive = !item.isActive;
+    const nextActive = item.isActive === false;
     try {
       const galleryRef = doc(db, 'gallery', item.id);
       const existingSnap = await getDoc(galleryRef);
@@ -1201,7 +1329,7 @@ export default function AdminDashboard({
           title: item.title.slice(0, 160),
           category: item.category,
           description: (item.description || '').slice(0, 1000),
-          dateLabel: (item.dateLabel || 'Session 2027-28').slice(0, 60),
+          dateLabel: (item.dateLabel || `Session ${siteSettings.academicSession}`).slice(0, 60),
           type: item.type || 'single',
           imageUrl: (item.imageUrl || urls[0] || '').slice(0, 2000000),
           imageUrls: urls,
@@ -1212,39 +1340,17 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
-      if (onGallerySaved) {
-        onGallerySaved({ ...item, isActive: nextActive });
-      }
-      showMessage('success', `"${item.title}" is now ${nextActive ? 'ACTIVE' : 'HIDDEN'}.`);
-    } catch (error: any) {
-      console.error('Toggle gallery error:', error);
-      showMessage('error', `Cloud update failed: ${error?.message || 'Database error'}. UI change blocked.`);
-    }
-  };
-
-  const handleDeleteGallery = async (id: string) => {
-    if (!currentUser || !currentIsAdmin) return;
-    try {
-      await deleteDoc(doc(db, 'gallery', id));
-      if (onGalleryDeleted) {
-        onGalleryDeleted(id);
-      }
-      setDeletingGalleryId(null);
-      showMessage('success', 'Photo item removed permanently from cloud gallery.');
-    } catch (error: any) {
-      console.error('Delete gallery error:', error);
-      setDeletingGalleryId(null);
-      showMessage('error', `Cloud delete failed: ${error?.message || 'Could not delete from database'}. UI change blocked.`);
+      onGallerySaved?.({ ...item, isActive: nextActive });
+      showMessage('success', `"${item.title}" set to ${nextActive ? 'Published' : 'Draft'}.`);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Database error';
+      showMessage('error', `Cloud update failed: ${msg}`);
     }
   };
 
   const handleSaveGallery = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !currentIsAdmin) {
-      showMessage('error', 'Administrator permissions required to save gallery.');
-      return;
-    }
-
+    if (!currentUser || !currentIsAdmin) return;
     const cleanTitle = galleryTitle.trim().slice(0, 160);
     if (!cleanTitle) {
       showMessage('error', 'Please enter a title for the photo or album.');
@@ -1260,13 +1366,13 @@ export default function AdminDashboard({
         .filter((u) => u.length > 0)
         .slice(0, 20);
       if (validUrls.length === 0) {
-        showMessage('error', 'Please enter at least one photo URL for the group carousel.');
+        showMessage('error', 'Please enter at least one photo URL for the carousel.');
         return;
       }
       primaryUrl = validUrls[0];
     } else {
       if (!primaryUrl) {
-        showMessage('error', 'Please provide a direct photo URL (e.g. from imgbb).');
+        showMessage('error', 'Please provide a direct image URL.');
         return;
       }
       validUrls = [primaryUrl];
@@ -1277,7 +1383,7 @@ export default function AdminDashboard({
       return lower.startsWith('javascript:') || lower.startsWith('vbscript:');
     });
     if (hasUnsafeImg) {
-      showMessage('error', 'Invalid photo URL detected. Please use https:// or direct image paths.');
+      showMessage('error', 'Invalid image URL detected. Use https:// or verified asset links.');
       return;
     }
 
@@ -1285,7 +1391,7 @@ export default function AdminDashboard({
     const docId = editingGalleryId || sanitizeId(`gal-${Date.now()}`);
     const sortOrderNum = Math.min(1000, Math.max(0, Number(gallerySortOrder) || 1));
     const cleanDescription = galleryDescription.trim().slice(0, 1000);
-    const cleanDateLabel = (galleryDateLabel.trim() || 'Session 2027-28').slice(0, 60);
+    const cleanDateLabel = (galleryDateLabel.trim() || `Session ${siteSettings.academicSession}`).slice(0, 60);
     const itemData: GalleryItem = {
       id: docId,
       title: cleanTitle,
@@ -1332,24 +1438,147 @@ export default function AdminDashboard({
           updatedAt: serverTimestamp(),
         });
       }
-      if (onGallerySaved) {
-        onGallerySaved(itemData);
-      }
-      resetGalleryForm();
-      showMessage('success', `"${cleanTitle}" saved permanently to Campus Life gallery!`);
-    } catch (error: any) {
-      console.error('Firestore gallery save error:', error);
-      showMessage('error', `Cloud write failed: ${error?.message || 'Could not save to database'}. UI change blocked.`);
+      onGallerySaved?.(itemData);
+      setGalleryModalOpen(false);
+      showMessage('success', `"${cleanTitle}" saved to Campus Gallery.`);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Database error';
+      showMessage('error', `Cloud write failed: ${msg}`);
     } finally {
       setSavingGallery(false);
     }
   };
 
-  const buildSanitizedSettings = (source: SiteSettingsData, overrideCampusLife?: boolean): SiteSettingsData => {
+  const requestDeleteGallery = (item: GalleryItem) => {
+    setPendingDelete({
+      title: 'Delete Gallery Item?',
+      description: `Permanently remove "${item.title}" from Campus Life & Gallery?`,
+      confirmLabel: 'Delete Item',
+      run: async () => {
+        if (!currentUser || !currentIsAdmin) return;
+        try {
+          await deleteDoc(doc(db, 'gallery', item.id));
+          onGalleryDeleted?.(item.id);
+          showMessage('success', 'Gallery item deleted permanently.');
+        } catch (error: unknown) {
+          const msg = error instanceof Error ? error.message : 'Database error';
+          showMessage('error', `Cloud delete failed: ${msg}`);
+        }
+      },
+    });
+  };
+
+  // --- STUDENT RESULTS CRUD ---
+  const handleSaveStudentResult = async (input: StudentResultFormInput): Promise<boolean> => {
+    if (!currentUser || !currentIsAdmin) {
+      showMessage('error', 'Administrator permissions required.');
+      return false;
+    }
+    const cleanRoll = input.rollNumber.trim().slice(0, 40);
+    const cleanName = input.studentName.trim().slice(0, 100);
+    const cleanClass = input.className.trim().slice(0, 40);
+    const cleanExam = input.examTitle.trim().slice(0, 100);
+    const cleanSession = input.session.trim().slice(0, 20);
+    const cleanRemarks = input.remarks.trim().slice(0, 300);
+
+    if (!/^[a-zA-Z0-9_-]+$/.test(cleanRoll)) {
+      showMessage('error', 'Roll number may only contain letters, numbers, hyphens, and underscores.');
+      return false;
+    }
+    if (!cleanName || !cleanExam || !cleanSession || !cleanRemarks) {
+      showMessage('error', 'Please complete all required student record fields.');
+      return false;
+    }
+
+    const eng = Math.min(100, Math.max(0, Number(input.englishMarks) || 0));
+    const hin = Math.min(100, Math.max(0, Number(input.hindiMarks) || 0));
+    const forM = Math.min(100, Math.max(0, Number(input.foreignLangMarks) || 0));
+    const ms = Math.min(100, Math.max(0, Number(input.mathScienceMarks) || 0));
+    const ai = Math.min(100, Math.max(0, Number(input.aiCurriculumMarks) || 0));
+    const total = eng + hin + forM + ms + ai;
+    const pct = Math.round((total / 500) * 1000) / 10;
+    const grade = computeGrade(pct);
+
+    setSavingResult(true);
+    const docId = input.id || sanitizeId(`res-${cleanRoll.toLowerCase()}-${Date.now()}`);
+    try {
+      const ref = doc(db, 'results', docId);
+      const existingSnap = await getDoc(ref);
+      const commonFields = {
+        rollNumber: cleanRoll,
+        studentName: cleanName,
+        className: cleanClass,
+        examTitle: cleanExam,
+        session: cleanSession,
+        englishMarks: eng,
+        hindiMarks: hin,
+        foreignLanguage: input.foreignLanguage,
+        foreignLangMarks: forM,
+        mathScienceMarks: ms,
+        aiCurriculumMarks: ai,
+        totalMarks: total,
+        percentage: pct,
+        grade,
+        remarks: cleanRemarks,
+        authorUid: currentUser.uid,
+      };
+      if (existingSnap.exists()) {
+        await updateDoc(ref, {
+          ...commonFields,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          ...commonFields,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      showMessage(
+        'success',
+        input.id ? `Updated academic record for ${cleanName}.` : `Saved academic record for ${cleanName}.`
+      );
+      return true;
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Database error';
+      showMessage('error', `Could not save student record: ${msg}`);
+      return false;
+    } finally {
+      setSavingResult(false);
+    }
+  };
+
+  const requestDeleteStudentResult = (item: StudentResultItem) => {
+    setPendingDelete({
+      title: 'Delete Student Record?',
+      description: `Permanently delete academic record for "${item.studentName}" (Roll: ${item.rollNumber})?`,
+      confirmLabel: 'Delete Record',
+      run: async () => {
+        if (!currentUser || !currentIsAdmin) return;
+        try {
+          await deleteDoc(doc(db, 'results', item.id));
+          showMessage('success', `Deleted academic record for ${item.studentName}.`);
+        } catch (error: unknown) {
+          const msg = error instanceof Error ? error.message : 'Database error';
+          showMessage('error', `Cloud delete failed: ${msg}`);
+        }
+      },
+    });
+  };
+
+  // --- SITE SETTINGS HANDLERS ---
+  const buildSanitizedSettings = (
+    source: SiteSettingsData,
+    overrideCampusLife?: boolean
+  ): SiteSettingsData => {
     const cleanSafeLink = (val?: string) => {
       const trimmed = (val || '').trim().slice(0, 300);
       const lower = trimmed.toLowerCase();
-      if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:')) {
+      if (
+        lower.startsWith('javascript:') ||
+        lower.startsWith('vbscript:') ||
+        lower.startsWith('data:')
+      ) {
         return '';
       }
       return trimmed;
@@ -1359,14 +1588,18 @@ export default function AdminDashboard({
       schoolName: source.schoolName.trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.schoolName,
       tagline: source.tagline.trim().slice(0, 160) || DEFAULT_SITE_SETTINGS.tagline,
       heroBadge: source.heroBadge.trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.heroBadge,
-      academicSession: source.academicSession.trim().slice(0, 40) || DEFAULT_SITE_SETTINGS.academicSession,
-      admissionsOpenText: source.admissionsOpenText.trim().slice(0, 160) || DEFAULT_SITE_SETTINGS.admissionsOpenText,
-      locationAddress: source.locationAddress.trim().slice(0, 250) || DEFAULT_SITE_SETTINGS.locationAddress,
+      academicSession:
+        source.academicSession.trim().slice(0, 40) || DEFAULT_SITE_SETTINGS.academicSession,
+      admissionsOpenText:
+        source.admissionsOpenText.trim().slice(0, 160) || DEFAULT_SITE_SETTINGS.admissionsOpenText,
+      locationAddress:
+        source.locationAddress.trim().slice(0, 250) || DEFAULT_SITE_SETTINGS.locationAddress,
       contactPhone: source.contactPhone.trim().slice(0, 40) || DEFAULT_SITE_SETTINGS.contactPhone,
       contactEmail: source.contactEmail.trim().slice(0, 100) || DEFAULT_SITE_SETTINGS.contactEmail,
       hostelAvailable: Boolean(source.hostelAvailable),
       transportAvailable: Boolean(source.transportAvailable),
-      campusLifeActive: overrideCampusLife !== undefined ? overrideCampusLife : source.campusLifeActive !== false,
+      campusLifeActive:
+        overrideCampusLife !== undefined ? overrideCampusLife : source.campusLifeActive !== false,
       showResultsPortal: Boolean(source.showResultsPortal),
       resultsPortalUrl: cleanSafeLink(source.resultsPortalUrl),
       customNavButtonName: (source.customNavButtonName || '').trim().slice(0, 60),
@@ -1375,8 +1608,10 @@ export default function AdminDashboard({
       customHeroButtonName: (source.customHeroButtonName || '').trim().slice(0, 60),
       customHeroButtonUrl: cleanSafeLink(source.customHeroButtonUrl),
       customHeroButtonActive: Boolean(source.customHeroButtonActive),
-      publicInfoTitle: (source.publicInfoTitle || '').trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.publicInfoTitle,
-      publicInfoImageUrl: cleanSafeLink(source.publicInfoImageUrl) || DEFAULT_SITE_SETTINGS.publicInfoImageUrl,
+      publicInfoTitle:
+        (source.publicInfoTitle || '').trim().slice(0, 120) || DEFAULT_SITE_SETTINGS.publicInfoTitle,
+      publicInfoImageUrl:
+        cleanSafeLink(source.publicInfoImageUrl) || DEFAULT_SITE_SETTINGS.publicInfoImageUrl,
       publicInfoActive: Boolean(source.publicInfoActive),
       publicInfoDescription: (source.publicInfoDescription || '').trim().slice(0, 300),
       noticesInitialized: true,
@@ -1394,22 +1629,22 @@ export default function AdminDashboard({
         updatedAt: serverTimestamp(),
       });
       setSettingsForm(updatedSettings);
-      if (onSettingsSaved) {
-        onSettingsSaved(updatedSettings);
-      }
-      showMessage('success', `Campus Life Section is now ${nextVal ? 'ACTIVE (Visible on Website)' : 'TURNED OFF (Hidden)'}.`);
-    } catch (error: any) {
-      console.error('Toggle campus life error:', error);
-      showMessage('error', `Cloud update failed: ${error?.message || 'Database error'}. UI change blocked.`);
+      onSettingsSaved?.(updatedSettings);
+      showMessage(
+        'success',
+        `Campus Life section is now ${nextVal ? 'Visible on website' : 'Hidden from website'}.`
+      );
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Database error';
+      showMessage('error', `Cloud update failed: ${msg}`);
     }
   };
 
-  // --- SAVE ALL SITE SETTINGS ---
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser || !currentIsAdmin) return;
+    setSavingSettings(true);
     const updatedSettings = buildSanitizedSettings(settingsForm);
-
     try {
       await setDoc(doc(db, 'siteContent', 'settings'), {
         ...updatedSettings,
@@ -1417,18 +1652,51 @@ export default function AdminDashboard({
         updatedAt: serverTimestamp(),
       });
       setSettingsForm(updatedSettings);
-      if (onSettingsSaved) {
-        onSettingsSaved(updatedSettings);
-      }
-      showMessage('success', 'Site settings updated permanently in cloud.');
-    } catch (error: any) {
-      console.error('Save settings error:', error);
-      showMessage('error', `Cloud write failed: ${error?.message || 'Could not save to database'}. UI change blocked.`);
+      onSettingsSaved?.(updatedSettings);
+      showMessage('success', 'Settings saved permanently to cloud database.');
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Database error';
+      showMessage('error', `Cloud write failed: ${msg}`);
+    } finally {
+      setSavingSettings(false);
     }
   };
 
-  // Inquiry Status Update Handler
-  const handleUpdateInquiryStatus = async (inquiryId: string, newStatus: AdmissionInquiryItem['status']) => {
+  // --- INQUIRY HANDLERS ---
+  const activeInquiries = useMemo(
+    () => inquiries.filter((inq) => !deletedInquiryIds.includes(inq.id)),
+    [inquiries, deletedInquiryIds]
+  );
+
+  const enrolledInquiries = useMemo(
+    () => activeInquiries.filter((inq) => inq.status === 'enrolled'),
+    [activeInquiries]
+  );
+
+  const newInquiries = useMemo(
+    () => activeInquiries.filter((inq) => inq.status === 'new'),
+    [activeInquiries]
+  );
+
+  const filteredInquiries = useMemo(() => {
+    const q = inquirySearch.trim().toLowerCase();
+    return activeInquiries.filter((inq) => {
+      if (inquiryFilter !== 'all' && inq.status !== inquiryFilter) return false;
+      if (!q) return true;
+      return (
+        inq.studentName.toLowerCase().includes(q) ||
+        inq.parentName.toLowerCase().includes(q) ||
+        inq.applyingForClass.toLowerCase().includes(q) ||
+        inq.phone.toLowerCase().includes(q) ||
+        (inq.email || '').toLowerCase().includes(q)
+      );
+    });
+  }, [activeInquiries, inquiryFilter, inquirySearch]);
+
+  const handleUpdateInquiryStatus = async (
+    inquiryId: string,
+    newStatus: AdmissionInquiryItem['status']
+  ) => {
     if (!currentUser || !currentIsAdmin) return;
     setInquiries((prev) =>
       prev.map((item) => (item.id === inquiryId ? { ...item, status: newStatus } : item))
@@ -1438,54 +1706,48 @@ export default function AdminDashboard({
         status: newStatus,
         updatedAt: serverTimestamp(),
       });
-      showMessage('success', `Inquiry status changed to ${newStatus.toUpperCase()}`);
-    } catch (err: unknown) {
-      console.error('Update inquiry status error:', err);
-      showMessage('error', 'Could not update inquiry status in cloud.');
+      showMessage('success', `Enquiry status updated to ${newStatus.toUpperCase()}.`);
+    } catch {
+      showMessage('error', 'Could not update enquiry status in cloud.');
     }
   };
 
-  // Delete Inquiry Handler
-  const handleDeleteInquiry = async (inquiryId: string) => {
-    if (!currentUser || !currentIsAdmin) return;
-    setDeletingInquiryId(null);
-    setDeletedInquiryIds((prev) => {
-      const updated = Array.from(new Set([...prev, inquiryId]));
-      try {
-        localStorage.setItem('cbis_deleted_inquiries', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
+  const requestDeleteInquiry = (inq: AdmissionInquiryItem) => {
+    setPendingDelete({
+      title: 'Delete Admission Enquiry?',
+      description: `Permanently delete the admission enquiry for "${inq.studentName}" (Parent: ${inq.parentName})?`,
+      confirmLabel: 'Delete Enquiry',
+      run: async () => {
+        if (!currentUser || !currentIsAdmin) return;
+        setDeletedInquiryIds((prev) => {
+          const updated = Array.from(new Set([...prev, inq.id]));
+          try {
+            localStorage.setItem('cbis_deleted_inquiries', JSON.stringify(updated));
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
+        setInquiries((prev) => prev.filter((item) => item.id !== inq.id));
+        try {
+          await deleteDoc(doc(db, 'inquiries', inq.id));
+          showMessage('success', 'Admission enquiry deleted permanently.');
+        } catch {
+          showMessage('error', 'Could not delete enquiry from database.');
+        }
+      },
     });
-    setInquiries((prev) => prev.filter((item) => item.id !== inquiryId));
-    try {
-      await deleteDoc(doc(db, 'inquiries', inquiryId));
-      showMessage('success', 'Admission inquiry deleted permanently.');
-    } catch (err: unknown) {
-      console.error('Delete inquiry error:', err);
-      showMessage('error', 'Could not delete inquiry from database.');
-    }
   };
 
-  // Format timestamp helper for CSV export
-  const formatInquiryDate = (createdAt: unknown): string => {
-    if (!createdAt) return new Date().toLocaleDateString();
-    if (typeof createdAt === 'string') return createdAt;
-    if (typeof createdAt === 'object' && createdAt !== null && 'toDate' in createdAt && typeof (createdAt as any).toDate === 'function') {
-      try {
-        return (createdAt as any).toDate().toLocaleString();
-      } catch {
-        return new Date().toLocaleDateString();
-      }
-    }
-    return new Date().toLocaleDateString();
+  const escapeCsv = (val: string) => {
+    const str = String(val ?? '');
+    const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${neutralized.replace(/"/g, '""')}"`;
   };
 
-  // Download All / Filtered Inquiries as CSV (Excel compatible)
   const handleDownloadInquiriesCSV = () => {
     if (filteredInquiries.length === 0) {
-      showMessage('error', 'No inquiries available to download.');
+      showMessage('error', 'No enquiries match the current filter to export.');
       return;
     }
     const headers = [
@@ -1501,11 +1763,6 @@ export default function AdminDashboard({
       'Status',
       'Submitted Date',
     ];
-    const escapeCsv = (val: string) => {
-      const str = String(val ?? '');
-      const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
-      return `"${neutralized.replace(/"/g, '""')}"`;
-    };
     const rows = filteredInquiries.map((inq) => [
       escapeCsv(inq.id),
       escapeCsv(inq.studentName),
@@ -1517,23 +1774,25 @@ export default function AdminDashboard({
       escapeCsv(inq.email || ''),
       escapeCsv(inq.message || ''),
       escapeCsv(inq.status.toUpperCase()),
-      escapeCsv(formatInquiryDate(inq.createdAt)),
+      escapeCsv(formatAdminTimestamp(inq.createdAt, '')),
     ]);
-
-    const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const csvContent =
+      '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `Crownbridge_Admission_Inquiries_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute(
+      'download',
+      `Crownbridge_Admission_Inquiries_${new Date().toISOString().slice(0, 10)}.csv`
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    showMessage('success', `Downloaded ${filteredInquiries.length} admission inquiries as CSV (Excel).`);
+    showMessage('success', `Exported ${filteredInquiries.length} admission enquiries to CSV.`);
   };
 
-  // Download Single Inquiry as a text/CSV slip
   const handleDownloadSingleInquiry = (inq: AdmissionInquiryItem) => {
     const headers = [
       'Inquiry ID',
@@ -1548,11 +1807,6 @@ export default function AdminDashboard({
       'Status',
       'Submitted Date',
     ];
-    const escapeCsv = (val: string) => {
-      const str = String(val ?? '');
-      const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
-      return `"${neutralized.replace(/"/g, '""')}"`;
-    };
     const row = [
       escapeCsv(inq.id),
       escapeCsv(inq.studentName),
@@ -1564,7 +1818,7 @@ export default function AdminDashboard({
       escapeCsv(inq.email || ''),
       escapeCsv(inq.message || ''),
       escapeCsv(inq.status.toUpperCase()),
-      escapeCsv(formatInquiryDate(inq.createdAt)),
+      escapeCsv(formatAdminTimestamp(inq.createdAt, '')),
     ];
     const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), row.join(',')].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1577,1983 +1831,1068 @@ export default function AdminDashboard({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    showMessage('success', `Downloaded inquiry details for ${inq.studentName}.`);
+    showMessage('success', `Downloaded CSV slip for ${inq.studentName}.`);
   };
 
-  // Non-deleted inquiries list
-  const activeInquiries = inquiries.filter((inq) => !deletedInquiryIds.includes(inq.id));
+  // --- FILTERED & PAGINATED DATA VIEWS ---
+  const filteredNotices = useMemo(() => {
+    const q = noticeSearch.trim().toLowerCase();
+    return notices.filter((item) => {
+      if (noticeFilterCat !== 'All' && item.category !== noticeFilterCat) return false;
+      if (noticeFilterPriority === 'urgent' && !item.isImportant) return false;
+      if (noticeFilterPriority === 'standard' && item.isImportant) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.content.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        item.dateLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [notices, noticeSearch, noticeFilterCat, noticeFilterPriority]);
 
-  // Filtered inquiries list
-  const filteredInquiries = activeInquiries.filter((inq) => {
-    if (inquiryFilter === 'all') return true;
-    return inq.status === inquiryFilter;
-  });
+  const filteredDownloads = useMemo(() => {
+    const q = downloadSearch.trim().toLowerCase();
+    return downloads.filter((item) => {
+      if (downloadFilterCat !== 'All' && item.category !== downloadFilterCat) return false;
+      const isPub = item.isActive !== false;
+      if (downloadFilterStatus === 'published' && !isPub) return false;
+      if (downloadFilterStatus === 'draft' && isPub) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        (item.fileSize || '').toLowerCase().includes(q)
+      );
+    });
+  }, [downloads, downloadSearch, downloadFilterCat, downloadFilterStatus]);
 
-  // --- UNAUTHENTICATED / LOGIN SCREEN ---
+  const filteredResources = useMemo(() => {
+    const q = resAdminSearch.trim().toLowerCase();
+    return learningResources.filter((item) => {
+      if (resAdminFilterClass !== 'All') {
+        if (item.classLevel !== resAdminFilterClass && item.classLevel !== 'All Classes') {
+          return false;
+        }
+      }
+      const isPub = item.isActive !== false;
+      if (resAdminFilterStatus === 'published' && !isPub) return false;
+      if (resAdminFilterStatus === 'draft' && isPub) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        (item.subject || '').toLowerCase().includes(q) ||
+        (item.classLevel || '').toLowerCase().includes(q) ||
+        (item.officialSource || '').toLowerCase().includes(q)
+      );
+    });
+  }, [learningResources, resAdminSearch, resAdminFilterClass, resAdminFilterStatus]);
+
+  const filteredGallery = useMemo(() => {
+    const q = gallerySearch.trim().toLowerCase();
+    return gallery.filter((item) => {
+      if (galleryFilterCat !== 'All' && item.category !== galleryFilterCat) return false;
+      const isPub = item.isActive !== false;
+      if (galleryFilterStatus === 'published' && !isPub) return false;
+      if (galleryFilterStatus === 'draft' && isPub) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        (item.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [gallery, gallerySearch, galleryFilterCat, galleryFilterStatus]);
+
+  // --- UNAUTHENTICATED / ACCESS DENIED VIEWS ---
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between">
-        <header className="flex items-center justify-between px-6 py-4 bg-slate-950 border-b border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full overflow-hidden bg-white p-1 border-2 border-amber-400">
+      <AdminLoginView
+        loginMode={loginMode}
+        setLoginMode={setLoginMode}
+        staffEmail={staffEmail}
+        setStaffEmail={setStaffEmail}
+        staffPassword={staffPassword}
+        setStaffPassword={setStaffPassword}
+        authLoading={authLoading}
+        statusBanner={statusBanner}
+        onDismissBanner={() => setStatusBanner(null)}
+        onStaffLogin={handleStaffLogin}
+        onGoogleLogin={handleGoogleLogin}
+        onBackToSite={onBackToSite}
+      />
+    );
+  }
+
+  if (!currentIsAdmin) {
+    return <AdminAccessDeniedView onBackToSite={onBackToSite} onLogout={handleLogout} />;
+  }
+
+  // --- SIDEBAR NAVIGATION STRUCTURE (7 REQUESTED GROUPS) ---
+  const navGroups: Array<{
+    groupLabel: string;
+    items: Array<{
+      id: AdminModuleTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      badge?: number;
+    }>;
+  }> = [
+    {
+      groupLabel: 'Dashboard',
+      items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }],
+    },
+    {
+      groupLabel: 'Academics',
+      items: [
+        {
+          id: 'learningResources',
+          label: 'Learning Resources',
+          icon: BookOpen,
+          badge: learningResources.length,
+        },
+        { id: 'resultPortal', label: 'Results Portal', icon: ExternalLink },
+      ],
+    },
+    {
+      groupLabel: 'Content Management',
+      items: [
+        { id: 'notices', label: 'Notice Board', icon: Bell, badge: notices.length },
+        { id: 'gallery', label: 'Campus Gallery', icon: Camera, badge: gallery.length },
+        { id: 'customButtons', label: 'Custom Buttons', icon: LinkIcon },
+      ],
+    },
+    {
+      groupLabel: 'Documents',
+      items: [
+        { id: 'downloads', label: 'PDF Downloads', icon: FileText, badge: downloads.length },
+        { id: 'publicInfo', label: 'Prospectus Bulletin', icon: ImageIcon },
+      ],
+    },
+    {
+      groupLabel: 'Students',
+      items: [
+        {
+          id: 'students',
+          label: 'Students & Records',
+          icon: GraduationCap,
+          badge: enrolledInquiries.length + studentResults.length,
+        },
+      ],
+    },
+    {
+      groupLabel: 'Communication',
+      items: [
+        {
+          id: 'inquiries',
+          label: 'Admission Inquiries',
+          icon: Inbox,
+          badge: newInquiries.length > 0 ? newInquiries.length : undefined,
+        },
+      ],
+    },
+    {
+      groupLabel: 'Settings',
+      items: [
+        { id: 'settings', label: 'School Settings', icon: Settings },
+        { id: 'users', label: 'Users & Roles', icon: Users },
+      ],
+    },
+  ];
+
+  const tabMeta: Record<AdminModuleTab, { group: string; title: string; subtitle: string }> = {
+    overview: {
+      group: 'Dashboard',
+      title: 'Dashboard Overview',
+      subtitle: `Academic Session ${siteSettings.academicSession} · Real-time school operations`,
+    },
+    learningResources: {
+      group: 'Academics',
+      title: 'Learning Resources',
+      subtitle: 'Manage NCERT textbooks, CBSE syllabi, worksheets, and official portals',
+    },
+    resultPortal: {
+      group: 'Academics',
+      title: 'Results Portal',
+      subtitle: 'Control external student examination results link visibility',
+    },
+    notices: {
+      group: 'Content Management',
+      title: 'Notice Board',
+      subtitle: 'Publish, edit, and prioritize official circulars for parents and students',
+    },
+    gallery: {
+      group: 'Content Management',
+      title: 'Campus Gallery',
+      subtitle: 'Curate campus photography, group carousels, and public visibility',
+    },
+    customButtons: {
+      group: 'Content Management',
+      title: 'Custom Buttons',
+      subtitle: 'Configure dynamic action links on the navigation bar and hero section',
+    },
+    downloads: {
+      group: 'Documents',
+      title: 'PDF Downloads',
+      subtitle: 'Upload or link downloadable admission forms, calendars, and syllabi',
+    },
+    publicInfo: {
+      group: 'Documents',
+      title: 'Prospectus Bulletin',
+      subtitle: 'Manage the institutional overview brochure on the Downloads page',
+    },
+    students: {
+      group: 'Students',
+      title: 'Students & Records',
+      subtitle: 'View enrolled admissions and manage verified student academic records',
+    },
+    inquiries: {
+      group: 'Communication',
+      title: 'Admission Inquiries',
+      subtitle: 'Review parent submissions, update enrollment stages, and export CSV reports',
+    },
+    settings: {
+      group: 'Settings',
+      title: 'School Settings',
+      subtitle: 'Manage institutional contact info, address, session, and campus flags',
+    },
+    users: {
+      group: 'Settings',
+      title: 'Users & Roles',
+      subtitle: 'Manage College Administration staff profiles and Firebase Auth access',
+    },
+  };
+
+  const activeMeta = tabMeta[activeTab];
+  const notificationCount = newInquiries.length + notices.filter((n) => n.isImportant).length;
+  const adminInitials = isSuperAdmin ? 'SA' : 'CA';
+  const adminDisplayRole = isSuperAdmin
+    ? 'Super Administrator (Developer)'
+    : 'College Administration';
+
+  const handleSelectNav = (tab: AdminModuleTab) => {
+    setActiveTab(tab);
+    setMobileDrawerOpen(false);
+    setNotifPopoverOpen(false);
+    setProfileMenuOpen(false);
+  };
+
+  // Pagination slices
+  const safeNoticePage = Math.min(
+    noticePage,
+    Math.max(1, Math.ceil(filteredNotices.length / PAGE_SIZE))
+  );
+  const pagedNotices = filteredNotices.slice(
+    (safeNoticePage - 1) * PAGE_SIZE,
+    safeNoticePage * PAGE_SIZE
+  );
+
+  const safeDownloadPage = Math.min(
+    downloadPage,
+    Math.max(1, Math.ceil(filteredDownloads.length / PAGE_SIZE))
+  );
+  const pagedDownloads = filteredDownloads.slice(
+    (safeDownloadPage - 1) * PAGE_SIZE,
+    safeDownloadPage * PAGE_SIZE
+  );
+
+  const safeResourcePage = Math.min(
+    resourcePage,
+    Math.max(1, Math.ceil(filteredResources.length / PAGE_SIZE))
+  );
+  const pagedResources = filteredResources.slice(
+    (safeResourcePage - 1) * PAGE_SIZE,
+    safeResourcePage * PAGE_SIZE
+  );
+
+  const safeGalleryPage = Math.min(
+    galleryPage,
+    Math.max(1, Math.ceil(filteredGallery.length / PAGE_SIZE))
+  );
+  const pagedGallery = filteredGallery.slice(
+    (safeGalleryPage - 1) * PAGE_SIZE,
+    safeGalleryPage * PAGE_SIZE
+  );
+
+  const safeInquiryPage = Math.min(
+    inquiryPage,
+    Math.max(1, Math.ceil(filteredInquiries.length / PAGE_SIZE))
+  );
+  const pagedInquiries = filteredInquiries.slice(
+    (safeInquiryPage - 1) * PAGE_SIZE,
+    safeInquiryPage * PAGE_SIZE
+  );
+
+  const renderSidebarNav = (collapsed: boolean) => (
+    <nav aria-label="Admin navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+      {navGroups.map((group) => (
+        <div key={group.groupLabel} className="space-y-1">
+          {!collapsed && (
+            <div className="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-400/90">
+              {group.groupLabel}
+            </div>
+          )}
+          {group.items.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectNav(item.id)}
+                title={collapsed ? item.label : undefined}
+                className={`w-full flex items-center ${
+                  collapsed ? 'justify-center px-2' : 'justify-between px-3'
+                } py-2.5 min-h-[40px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-white/12 text-white font-semibold shadow-[inset_3px_0_0_0_#D8B25E]'
+                    : 'text-slate-300 hover:bg-white/6 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      active ? 'text-[#D8B25E]' : 'text-slate-400'
+                    }`}
+                  />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </span>
+                {!collapsed && item.badge !== undefined && (
+                  <span
+                    className={`text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded ${
+                      active
+                        ? 'bg-[#C99A3B]/25 text-[#F0D38E]'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
+  );
+
+  return (
+    <div
+      className="cb-admin-shell min-h-screen bg-[#F4F6FA] text-slate-900 flex font-sans antialiased overflow-x-clip"
+      onClick={() => {
+        if (notifPopoverOpen) setNotifPopoverOpen(false);
+        if (profileMenuOpen) setProfileMenuOpen(false);
+      }}
+    >
+      {/* Desktop Collapsible Left Sidebar */}
+      <aside
+        className={`hidden lg:flex flex-col bg-[#0B1E3B] text-white border-r border-[#162F56] shrink-0 sticky top-0 h-screen transition-[width] duration-200 ${
+          sidebarCollapsed ? 'w-[76px]' : 'w-[260px]'
+        }`}
+      >
+        <div
+          className={`h-[60px] border-b border-white/10 flex items-center ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+          } shrink-0`}
+        >
+          <button
+            type="button"
+            onClick={() => handleSelectNav('overview')}
+            className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+          >
+            <div className="cb-crest-badge w-9 h-9 rounded-lg p-0.5 border border-[#C99A3B]/60 shrink-0 flex items-center justify-center">
               <img
                 src={SCHOOL_ASSETS.logo}
                 alt="Crownbridge Crest"
-                className="w-full h-full object-contain rounded-full"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
               />
             </div>
-            <span className="text-base font-serif font-bold text-white uppercase tracking-wider">
-              Crownbridge International School
-            </span>
-          </div>
-          <button
-            onClick={onBackToSite}
-            className="text-xs font-semibold px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors cursor-pointer"
-          >
-            ← Return to Public Website
-          </button>
-        </header>
-
-        <main className="flex-1 flex items-center justify-center px-4 py-12">
-          <div className="w-full max-w-md bg-white text-slate-800 rounded-3xl p-8 shadow-2xl border border-slate-200">
-            {/* Header with Circular Logo */}
-            <div className="text-center mb-6">
-              <div className="w-20 h-20 rounded-full overflow-hidden bg-white p-2 border-4 border-amber-400 ring-4 ring-amber-400/20 shadow-xl mx-auto mb-3 flex items-center justify-center">
-                <img
-                  src={SCHOOL_ASSETS.logo}
-                  alt="Crownbridge Crest"
-                  className="w-full h-full object-contain rounded-full"
-                />
-              </div>
-              <h1 className="text-2xl font-serif font-black text-slate-900">
-                School Administrator Portal
-              </h1>
-              <p className="text-xs text-slate-500 mt-1">
-                Authorized access for School Administration & Web Developer
-              </p>
-            </div>
-
-            {/* Login Tab Switcher */}
-            <div className="flex bg-slate-100 p-1 rounded-xl mb-6 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setLoginMode('college')}
-                className={`flex-1 py-2 rounded-lg transition-all cursor-pointer ${
-                  loginMode === 'college'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                College Administration
-              </button>
-              <button
-                type="button"
-                onClick={() => setLoginMode('super')}
-                className={`flex-1 py-2 rounded-lg transition-all cursor-pointer ${
-                  loginMode === 'super'
-                    ? 'bg-[#081836] text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Main Admin (Developer)
-              </button>
-            </div>
-
-            {statusBanner && (
-              <div
-                className={`mb-5 p-3 rounded-xl text-xs font-medium border ${
-                  statusBanner.type === 'success'
-                    ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                    : 'bg-red-50 text-red-900 border-red-200'
-                }`}
-              >
-                {statusBanner.text}
-              </div>
-            )}
-
-            {/* Tab 1: College Administration Login Form */}
-            {loginMode === 'college' && (
-              <form onSubmit={handleStaffLogin} className="space-y-4">
-                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 text-xs text-slate-600 flex items-center gap-2.5">
-                  <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>
-                    Protected portal. Enter your authorized College Staff User ID and Password to continue.
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 px-3 py-2 bg-emerald-50 rounded-xl border border-emerald-100 text-[11px] text-emerald-800 font-medium">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>
-                    Session Security: Logins automatically lock after 20 minutes of inactivity.
-                  </span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Staff User ID / Username *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={staffEmail}
-                    onChange={(e) => setStaffEmail(e.target.value)}
-                    placeholder="Enter Staff User ID"
-                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Passcode / Password *
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    autoComplete="current-password"
-                    value={staffPassword}
-                    onChange={(e) => setStaffPassword(e.target.value)}
-                    placeholder="Enter password"
-                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="w-full py-3 bg-[#0a1e3f] hover:bg-[#122e5e] text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors cursor-pointer shadow-sm disabled:opacity-50"
-                >
-                  {authLoading ? 'Verifying Staff Access...' : 'Sign In as College Staff'}
-                </button>
-
-                <p className="text-[11px] text-slate-500 text-center leading-relaxed pt-2">
-                  Staff permissions are restricted to managing website notices, downloads, prospectus bulletins, and admission inquiries.
-                </p>
-              </form>
-            )}
-
-            {/* Tab 2: Main Administrator (Developer) Google Login */}
-            {loginMode === 'super' && (
-              <div className="space-y-4">
-                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
-                  <strong>Master Developer Access:</strong> Sign in with your registered Google account to access full administrative privileges, system settings, and staff account management.
-                </div>
-
-                <button
-                  onClick={handleGoogleLogin}
-                  disabled={authLoading}
-                  className="w-full py-3.5 px-4 bg-[#0a1e3f] hover:bg-[#122e5e] text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
-                >
-                  <Lock className="w-4 h-4 text-amber-400" />
-                  <span>{authLoading ? 'Authorizing Google...' : 'Sign In with Google Account'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  // --- ACCESS DENIED (SIGNED IN BUT NOT RECOGNIZED AS ADMIN) ---
-  if (!currentIsAdmin) {
-    return (
-      <div className="min-h-screen bg-slate-900 text-white flex flex-col justify-between">
-        <header className="flex items-center justify-between px-6 py-4 bg-slate-950 border-b border-slate-800">
-          <button onClick={onBackToSite} className="text-base font-serif font-bold text-white uppercase cursor-pointer">
-            Crownbridge International School
-          </button>
-          <button
-            onClick={handleLogout}
-            className="px-4 py-2 text-xs font-semibold bg-white/10 hover:bg-white/20 rounded-lg cursor-pointer"
-          >
-            Sign Out
-          </button>
-        </header>
-
-        <main className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white text-slate-800 rounded-3xl p-8 text-center space-y-4 shadow-xl">
-            <ShieldAlert className="w-12 h-12 text-red-600 mx-auto" />
-            <h1 className="text-xl font-bold font-serif text-slate-900">
-              Access Restricted
-            </h1>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Your account does not have authorized administrative permissions for this portal. Please contact the Main Administrator / Developer to authorize your staff account.
-            </p>
-            <div className="pt-4 flex gap-2">
-              <button
-                onClick={onBackToSite}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs uppercase"
-              >
-                Back to Site
-              </button>
-              <button
-                onClick={handleLogout}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold text-xs uppercase"
-              >
-                Sign Out
-              </button>
-            </div>
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  // --- FULL ADMIN DASHBOARD VIEW ---
-  return (
-    <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row font-sans">
-      {/* Sidebar Navigation */}
-      <aside className="w-full lg:w-72 bg-[#081836] text-white flex flex-col justify-between shrink-0 border-r border-slate-800">
-        <div>
-          {/* Logo & Mobile Quick Actions */}
-          <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-full overflow-hidden bg-white p-1 border-2 border-amber-400 shrink-0 shadow-xs">
-                <img
-                  src={SCHOOL_ASSETS.logo}
-                  alt="Crownbridge Crest"
-                  className="w-full h-full object-contain rounded-full"
-                />
-              </div>
+            {!sidebarCollapsed && (
               <div className="min-w-0">
-                <div className="text-sm font-bold font-serif tracking-tight truncate text-white">
+                <span className="block font-display font-bold text-sm text-white leading-tight truncate">
                   Crownbridge Admin
-                </div>
-                <div className="text-[11px] font-semibold text-amber-400 truncate">
+                </span>
+                <span className="block text-[11px] text-[#D8B25E] leading-tight mt-0.5 truncate">
                   Session {siteSettings.academicSession}
-                </div>
+                </span>
               </div>
-            </div>
+            )}
+          </button>
 
-            {/* Mobile Header: Single, prominent "View Website" button + "Sign Out" */}
-            <div className="flex items-center gap-2 lg:hidden">
-              <button
-                onClick={onBackToSite}
-                className="px-3 py-1.5 text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
-                title="Return to Public Website"
-              >
-                <Globe className="w-3.5 h-3.5" />
-                <span>View Website</span>
-              </button>
-              <button
-                onClick={handleLogout}
-                className="p-1.5 text-xs font-semibold bg-red-950/70 hover:bg-red-900 text-red-200 border border-red-800/60 rounded-lg transition-colors cursor-pointer"
-                title="Sign Out of Admin"
-                aria-label="Sign Out"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Role Status Tag (Personal Email is NEVER shown) */}
-          <div className="px-5 py-3 bg-white/5 border-b border-slate-800/80 space-y-1.5">
-            <div className="flex items-center justify-between gap-1.5 text-xs">
-              <span className="text-slate-400">Role:</span>
-              <span
-                className={`font-bold px-2 py-0.5 rounded text-[10px] uppercase tracking-wider ${
-                  isSuperAdmin
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'bg-blue-500 text-white'
-                }`}
-              >
-                {isSuperAdmin ? 'Super Admin (Developer)' : 'College Administration'}
-              </span>
-            </div>
-          </div>
-
-          {/* Navigation Tabs */}
-          <nav className="p-3 flex lg:flex-col gap-1 overflow-x-auto">
+          {!sidebarCollapsed && (
             <button
-              onClick={() => setActiveTab('notices')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'notices'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="w-8 h-8 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <Bell className="w-4 h-4 shrink-0" />
-              <span>Notice Board ({notices.length})</span>
+              <PanelLeftClose className="w-4 h-4" />
             </button>
-
-            <button
-              onClick={() => setActiveTab('downloads')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'downloads'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <FileText className="w-4 h-4 shrink-0" />
-              <span>PDF Downloads ({downloads.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('learningResources')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'learningResources'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <BookOpen className="w-4 h-4 shrink-0" />
-              <span>Learning Resources ({learningResources.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('gallery')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'gallery'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <Camera className="w-4 h-4 shrink-0" />
-              <span>Campus Life & Gallery ({gallery.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('publicInfo')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'publicInfo'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <ImageIcon className="w-4 h-4 shrink-0" />
-              <span>Prospectus Bulletin</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('inquiries')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'inquiries'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <Inbox className="w-4 h-4 shrink-0" />
-              <span>Admission Inquiries ({inquiries.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('resultPortal')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'resultPortal'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <ExternalLink className="w-4 h-4 shrink-0" />
-              <span>Results Portal Link</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('customButtons')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'customButtons'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <LinkIcon className="w-4 h-4 shrink-0" />
-              <span>Custom Home Buttons</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('settings')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'settings'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <Settings className="w-4 h-4 shrink-0" />
-              <span>Site Information</span>
-            </button>
-
-            {/* User Management tab: Only Super Admin has write control */}
-            <button
-              onClick={() => setActiveTab('users')}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'users'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <Users className="w-4 h-4 shrink-0" />
-              <span>User Management {isSuperAdmin && `(${managedStaffList.length + 1})`}</span>
-            </button>
-          </nav>
+          )}
         </div>
 
-        {/* Sidebar Footer Controls */}
-        <div className="hidden lg:block p-4 border-t border-slate-800 space-y-3">
-          <div className="flex items-center gap-2">
+        {renderSidebarNav(sidebarCollapsed)}
+
+        <div className="p-3 border-t border-white/10 shrink-0">
+          {sidebarCollapsed ? (
             <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+              className="w-full h-10 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
               onClick={onBackToSite}
-              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white rounded-xl transition-colors cursor-pointer"
+              className="w-full px-3 py-2 min-h-[38px] rounded-lg bg-white/8 hover:bg-white/15 text-slate-100 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Public Website</span>
+              <Globe className="w-3.5 h-3.5 text-[#D8B25E]" />
+              <span>View Public Website</span>
             </button>
-            <button
-              onClick={handleLogout}
-              className="px-3 py-2 text-xs font-semibold bg-red-900/60 hover:bg-red-800 text-red-100 rounded-xl transition-colors cursor-pointer"
-              title="Sign Out"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          )}
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Mobile Slide-Out Navigation Drawer */}
+      {mobileDrawerOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Admin navigation drawer">
+          <div
+            className="fixed inset-0 bg-[#07152B]/65 backdrop-blur-[2px]"
+            onClick={() => setMobileDrawerOpen(false)}
+          />
+          <div className="relative z-10 w-[280px] max-w-[85vw] bg-[#0B1E3B] text-white h-[100dvh] flex flex-col shadow-2xl">
+            <div className="h-[60px] px-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="cb-crest-badge w-9 h-9 rounded-lg p-0.5 border border-[#C99A3B]/60 shrink-0 flex items-center justify-center">
+                  <img
+                    src={SCHOOL_ASSETS.logo}
+                    alt="Crownbridge Crest"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <span className="block font-display font-bold text-sm text-white leading-tight truncate">
+                    Crownbridge Admin
+                  </span>
+                  <span className="block text-[11px] text-[#D8B25E] leading-tight truncate">
+                    Session {siteSettings.academicSession}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                aria-label="Close navigation menu"
+                className="w-9 h-9 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {renderSidebarNav(false)}
+
+            <div className="p-3 border-t border-white/10 flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onBackToSite}
+                className="flex-1 px-3 py-2.5 min-h-[42px] rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#D8B25E]" />
+                <span>View Website</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                aria-label="Sign out"
+                className="px-3 py-2.5 min-h-[42px] rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-200 text-xs font-semibold flex items-center justify-center cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 sm:py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div>
-            <h2 className="text-lg sm:text-xl font-serif font-black text-slate-900 uppercase tracking-tight">
-              {activeTab === 'notices' && 'Official Notice Board Management'}
-              {activeTab === 'downloads' && 'PDF Documents & Downloads'}
-              {activeTab === 'learningResources' && 'CBSE & NCERT Learning Resources'}
-              {activeTab === 'gallery' && 'Campus Life & Photo Gallery Management'}
-              {activeTab === 'publicInfo' && 'Public Information & Prospectus Bulletin'}
-              {activeTab === 'inquiries' && 'Parent Admission Inquiries'}
-              {activeTab === 'resultPortal' && 'Examination Results Portal Settings'}
-              {activeTab === 'customButtons' && 'Custom Dynamic Website Buttons'}
-              {activeTab === 'settings' && 'School Contact & Campus Settings'}
-              {activeTab === 'users' && 'Administrator User Management'}
-            </h2>
-            <div className="flex flex-wrap items-center gap-2 mt-1">
-              <span className="text-[11px] sm:text-xs text-slate-500">
-                Logged in with{' '}
-                <strong className="text-slate-800 font-semibold">
-                  {isSuperAdmin ? 'Super Administrator (Developer)' : 'College Administration'}
-                </strong>
+        {/* Compact Professional Header (60px) */}
+        <header className="sticky top-0 z-30 h-[60px] bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-3">
+          {/* Left: Mobile Drawer Trigger + Brand (Mobile) / Breadcrumb (Desktop) */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Open admin menu"
+              className="lg:hidden w-10 h-10 rounded-lg border border-slate-200 hover:bg-slate-50 text-[#0B1E3B] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            {/* Mobile Logo + Brand */}
+            <div className="flex lg:hidden items-center gap-2 min-w-0">
+              <div className="cb-crest-badge w-8 h-8 rounded-lg p-0.5 border border-[#C99A3B]/50 shrink-0 flex items-center justify-center">
+                <img
+                  src={SCHOOL_ASSETS.logo}
+                  alt="Crownbridge Crest"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <span className="font-display font-bold text-sm text-[#0B1E3B] truncate">
+                Crownbridge Admin
+              </span>
+            </div>
+
+            {/* Desktop Contextual Breadcrumb */}
+            <div className="hidden lg:flex items-center gap-2 text-xs min-w-0">
+              <span className="text-slate-400 font-medium whitespace-nowrap">
+                {activeMeta.group}
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+              <span className="font-display font-semibold text-[#0B1E3B] text-sm truncate">
+                {activeMeta.title}
               </span>
             </div>
           </div>
 
-          {/* Desktop-only Action Bar (On mobile, these are cleanly located at the top bar) */}
-          <div className="hidden lg:flex items-center gap-2 sm:gap-3">
-            {isSuperAdmin && (
-              <button
-                onClick={handleSeedDatabase}
-                disabled={isSeeding}
-                className="px-3 py-2 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                title="Sync default notices and files to database"
-              >
-                <Database className="w-3.5 h-3.5" />
-                <span>{isSeeding ? 'Syncing...' : 'Sync Defaults'}</span>
-              </button>
-            )}
+          {/* Right: View Website + Notifications + Admin Profile Dropdown */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
+              type="button"
               onClick={onBackToSite}
-              className="px-3.5 py-2 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl transition-colors cursor-pointer flex items-center gap-1.5 shadow-xs"
+              className="px-2.5 sm:px-3.5 py-2 min-h-[38px] rounded-lg border border-slate-200 hover:border-[#0B1E3B] bg-white hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Open public school website"
             >
-              <Globe className="w-3.5 h-3.5" />
-              <span>View Website</span>
+              <Globe className="w-3.5 h-3.5 text-[#C99A3B]" />
+              <span className="hidden sm:inline">View Website</span>
             </button>
-            <button
-              onClick={handleLogout}
-              className="px-3 py-2 text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl transition-colors cursor-pointer flex items-center gap-1.5"
-              title="Secure Sign Out"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
-            </button>
+
+            {/* Notifications Bell Popover */}
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifPopoverOpen((prev) => !prev);
+                  setProfileMenuOpen(false);
+                }}
+                aria-label="Admin notifications"
+                aria-expanded={notifPopoverOpen}
+                className={`relative w-10 h-10 rounded-lg border transition-colors flex items-center justify-center cursor-pointer ${
+                  notifPopoverOpen
+                    ? 'bg-[#0B1E3B] border-[#0B1E3B] text-white'
+                    : 'bg-white border-slate-200 hover:border-[#0B1E3B] text-slate-700 hover:text-[#0B1E3B]'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+                {notificationCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 w-2 h-2 rounded-full bg-red-600 ring-2 ring-white"
+                  />
+                )}
+              </button>
+
+              {notifPopoverOpen && (
+                <div className="fixed sm:absolute right-3 sm:right-0 top-[66px] sm:top-full sm:mt-2 w-[calc(100vw-1.5rem)] sm:w-80 bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden z-40">
+                  <div className="px-4 py-3 bg-[#0B1E3B] text-white flex items-center justify-between">
+                    <span className="font-display font-semibold text-xs">
+                      Admin Alerts
+                    </span>
+                    <span className="text-[11px] font-mono text-[#F0D38E] tabular-nums">
+                      {newInquiries.length} new enquiries
+                    </span>
+                  </div>
+
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {newInquiries.length === 0 && notices.filter((n) => n.isImportant).length === 0 ? (
+                      <div className="p-5 text-center text-xs text-slate-500">
+                        All caught up. No pending enquiries or urgent notices.
+                      </div>
+                    ) : (
+                      <>
+                        {newInquiries.slice(0, 3).map((inq) => (
+                          <button
+                            key={inq.id}
+                            type="button"
+                            onClick={() => handleSelectNav('inquiries')}
+                            className="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between text-[11px] text-slate-500">
+                              <span className="font-semibold text-[#0B1E3B]">New Enquiry</span>
+                              <span className="tabular-nums">
+                                {formatAdminTimestamp(inq.createdAt, 'New')}
+                              </span>
+                            </div>
+                            <p className="text-xs font-semibold text-slate-900 truncate mt-0.5">
+                              {inq.studentName} · {inq.applyingForClass}
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              Parent: {inq.parentName} ({inq.phone})
+                            </p>
+                          </button>
+                        ))}
+
+                        {notices
+                          .filter((n) => n.isImportant)
+                          .slice(0, 2)
+                          .map((n) => (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => handleSelectNav('notices')}
+                              className="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors cursor-pointer"
+                            >
+                              <div className="flex items-center justify-between text-[11px] text-slate-500">
+                                <span className="font-semibold text-[#B48426]">Urgent Notice</span>
+                                <span>{n.dateLabel}</span>
+                              </div>
+                              <p className="text-xs font-semibold text-slate-900 truncate mt-0.5">
+                                {n.title}
+                              </p>
+                            </button>
+                          ))}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="p-2.5 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectNav('inquiries')}
+                      className="py-1.5 px-2.5 rounded-lg bg-[#0B1E3B] text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Open Enquiries
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectNav('notices')}
+                      className="py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0B1E3B] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Notice Board
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Admin Profile Dropdown (Role lives cleanly inside here) */}
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileMenuOpen((prev) => !prev);
+                  setNotifPopoverOpen(false);
+                }}
+                aria-label="Admin profile menu"
+                aria-expanded={profileMenuOpen}
+                className="flex items-center gap-2 pl-1.5 pr-2 sm:pr-2.5 py-1 min-h-[40px] rounded-lg border border-slate-200 hover:border-[#0B1E3B] bg-white transition-colors cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-md bg-[#0B1E3B] text-[#F0D38E] font-display font-bold text-xs flex items-center justify-center shrink-0">
+                  {adminInitials}
+                </span>
+                <span className="hidden md:inline text-xs font-semibold text-[#0B1E3B] max-w-[110px] truncate">
+                  {isSuperAdmin ? 'Super Admin' : 'Staff Admin'}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </button>
+
+              {profileMenuOpen && (
+                <div className="absolute right-0 top-full mt-2 w-64 bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden z-40">
+                  <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0B1E3B]">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#C99A3B] shrink-0" />
+                      <span className="truncate">{adminDisplayRole}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Academic Session {siteSettings.academicSession}
+                    </p>
+                  </div>
+
+                  <div className="p-1.5 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectNav('settings')}
+                      className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-slate-500" />
+                      <span>School Settings</span>
+                    </button>
+
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        disabled={isSeeding}
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          handleSeedDatabase();
+                        }}
+                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                      >
+                        <Database className="w-3.5 h-3.5 text-[#C99A3B]" />
+                        <span>{isSeeding ? 'Syncing Defaults...' : 'Sync Default Catalogs'}</span>
+                      </button>
+                    )}
+
+                    <div className="my-1 border-t border-slate-100" />
+
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-red-700 hover:bg-red-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
-        {/* Global Action Status Banner */}
-        {statusBanner && (
-          <div
-            className={`mx-6 mt-4 p-4 rounded-xl text-xs font-medium border animate-fadeIn ${
-              statusBanner.type === 'success'
-                ? 'bg-emerald-50 text-emerald-950 border-emerald-200'
-                : 'bg-red-50 text-red-950 border-red-200'
-            }`}
-          >
-            {statusBanner.text}
-          </div>
-        )}
-
-        <div className="p-6 overflow-y-auto flex-1">
-          {/* ============================================================== */}
-          {/* TAB 1: NOTICES MANAGEMENT (DELETE GUARANTEED WORKING) */}
-          {/* ============================================================== */}
-          {activeTab === 'notices' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <form onSubmit={handleSaveNotice} className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                    {editingNoticeId ? 'Edit Announcement' : 'Publish New Notice'}
-                  </h3>
-                  {editingNoticeId && (
-                    <button
-                      type="button"
-                      onClick={resetNoticeForm}
-                      className="text-xs text-amber-700 hover:underline cursor-pointer"
-                    >
-                      Cancel Edit
-                    </button>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Notice Headline *</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={160}
-                    value={noticeTitle}
-                    onChange={(e) => setNoticeTitle(e.target.value)}
-                    placeholder="e.g. Schedule for Academic Assessment 2027"
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
-                    <select
-                      value={noticeCategory}
-                      onChange={(e) => setNoticeCategory(e.target.value as any)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                    >
-                      <option value="Admissions">Admissions</option>
-                      <option value="Academic">Academic</option>
-                      <option value="Examinations">Examinations</option>
-                      <option value="Events">Events</option>
-                      <option value="General">General</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Date Display</label>
-                    <input
-                      type="text"
-                      maxLength={40}
-                      value={noticeDateLabel}
-                      onChange={(e) => setNoticeDateLabel(e.target.value)}
-                      placeholder="e.g. October 2026"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Notice Details *</label>
-                  <textarea
-                    required
-                    rows={4}
-                    maxLength={2000}
-                    value={noticeContent}
-                    onChange={(e) => setNoticeContent(e.target.value)}
-                    placeholder="Enter complete notice announcement details..."
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={noticeImportant}
-                    onChange={(e) => setNoticeImportant(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  <span>Mark as Priority / Urgent Notice</span>
-                </label>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 bg-[#081836] hover:bg-[#122e5e] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{editingNoticeId ? 'Save Changes' : 'Publish Notice'}</span>
-                </button>
-              </form>
-
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 shadow-xs">
-                <div className="p-5 flex items-center justify-between">
-                  <h3 className="text-base font-bold text-slate-900 font-serif">
-                    Live Published Notices ({notices.length})
-                  </h3>
-                  <span className="text-xs text-slate-500">Live on Public Website</span>
-                </div>
-
-                {notices.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-500">
-                    No notices currently active. Add one using the form on the left.
-                  </div>
-                ) : (
-                  notices.map((item) => (
-                    <div key={item.id} className="p-5 flex items-start justify-between gap-4 hover:bg-slate-50/50 transition-colors">
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                            {item.category}
-                          </span>
-                          {item.isImportant && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500 text-slate-950 uppercase">
-                              Urgent
-                            </span>
-                          )}
-                          <span className="text-xs text-slate-400">• {item.dateLabel}</span>
-                        </div>
-                        <h4 className="font-bold text-slate-900 text-sm truncate">{item.title}</h4>
-                        <p className="text-xs text-slate-600 line-clamp-2">{item.content}</p>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          onClick={() => handleEditNoticeSelect(item)}
-                          className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 text-slate-700 flex items-center gap-1 cursor-pointer"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-                        {deletingNoticeId === item.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => handleDeleteNotice(item.id)}
-                              className="px-2.5 py-1 text-xs bg-red-600 hover:bg-red-700 text-white font-bold rounded-md cursor-pointer"
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              onClick={() => setDeletingNoticeId(null)}
-                              className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setDeletingNoticeId(item.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                            title="Delete Notice"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+        {/* Workspace Main Content */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+          {/* Clean Page Title Row */}
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div>
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#0B1E3B] tracking-tight">
+                {activeMeta.title}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{activeMeta.subtitle}</p>
             </div>
-          )}
 
-          {/* ============================================================== */}
-          {/* TAB 2: DOWNLOADS & PDF MANAGEMENT (DELETE GUARANTEED WORKING) */}
-          {/* ============================================================== */}
-          {activeTab === 'downloads' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <form onSubmit={handleSaveDownload} className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                    {editingDownloadId ? 'Edit PDF Document' : 'Add Downloadable PDF'}
-                  </h3>
-                  {editingDownloadId && (
-                    <button
-                      type="button"
-                      onClick={resetDownloadForm}
-                      className="text-xs text-amber-700 hover:underline cursor-pointer"
-                    >
-                      Cancel Edit
-                    </button>
-                  )}
-                </div>
+            {activeTab === 'notices' && (
+              <button
+                type="button"
+                onClick={openAddNoticeModal}
+                className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[#D8B25E]" />
+                <span>Add New Notice</span>
+              </button>
+            )}
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Document Title *</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={160}
-                    value={downloadTitle}
-                    onChange={(e) => setDownloadTitle(e.target.value)}
-                    placeholder="e.g. Class 1-10 Syllabus Guide (2027-28)"
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
+            {activeTab === 'downloads' && (
+              <button
+                type="button"
+                onClick={openAddDownloadModal}
+                className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[#D8B25E]" />
+                <span>Add New PDF</span>
+              </button>
+            )}
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
-                    <select
-                      value={downloadCategory}
-                      onChange={(e) => setDownloadCategory(e.target.value as any)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                    >
-                      <option value="Forms">Admission Forms</option>
-                      <option value="Syllabus">Curriculum / Syllabus</option>
-                      <option value="Calendar">Academic Calendar</option>
-                      <option value="Hostel">Hostel Rules</option>
-                      <option value="General">General Information</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">File Size Label</label>
-                    <input
-                      type="text"
-                      maxLength={40}
-                      value={downloadSize}
-                      onChange={(e) => setDownloadSize(e.target.value)}
-                      placeholder="e.g. PDF · 450 KB"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Upload or Link PDF */}
-                <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/80 space-y-2">
-                  <label className="block text-xs font-bold text-amber-950">
-                    Option A: Choose PDF File from your Device
-                  </label>
-                  <input
-                    type="file"
-                    accept=".pdf,application/pdf"
-                    onChange={handlePdfFileUpload}
-                    className="block w-full text-xs text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-amber-600 file:text-white hover:file:bg-amber-700 cursor-pointer"
-                  />
-                  <p className="text-[10px] text-slate-500">
-                    Directly attach a syllabus, admission form, or circular PDF from your phone or PC.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Option B: Document Web Link / URL
-                  </label>
-                  <input
-                    type="text"
-                    value={downloadUrl.startsWith('data:') ? '✓ Local PDF file loaded from device' : downloadUrl}
-                    onChange={(e) => setDownloadUrl(e.target.value)}
-                    placeholder="https://... or leave as is if file selected above"
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={downloadActive}
-                    onChange={(e) => setDownloadActive(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  <span>Display on Website (Active)</span>
-                </label>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 bg-[#081836] hover:bg-[#122e5e] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{editingDownloadId ? 'Update PDF Entry' : 'Add to Downloads Page'}</span>
-                </button>
-              </form>
-
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 shadow-xs">
-                <div className="p-5 flex items-center justify-between">
-                  <h3 className="text-base font-bold text-slate-900 font-serif">
-                    Managed PDF Downloads ({downloads.length})
-                  </h3>
-                  <span className="text-xs text-slate-500">Toggle ON/OFF or Delete</span>
-                </div>
-
-                {downloads.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-500">
-                    No downloadable PDFs yet. Add your first document.
-                  </div>
-                ) : (
-                  downloads.map((item) => (
-                    <div key={item.id} className="p-5 flex items-start justify-between gap-4 hover:bg-slate-50/50 transition-colors">
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                              item.isActive !== false
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-200 text-slate-600'
-                            }`}
-                          >
-                            {item.isActive !== false ? 'ACTIVE ON SITE' : 'HIDDEN'}
-                          </span>
-                          <span className="text-xs text-slate-500">• {item.category}</span>
-                          <span className="text-xs text-slate-400">({item.fileSize})</span>
-                        </div>
-                        <h4 className="font-bold text-slate-900 text-sm truncate">{item.title}</h4>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleDownloadActive(item)}
-                          className={`px-2.5 py-1 text-xs rounded-md font-semibold cursor-pointer border ${
-                            item.isActive !== false
-                              ? 'bg-amber-50 text-amber-800 border-amber-200'
-                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          }`}
-                        >
-                          {item.isActive !== false ? 'Hide' : 'Show'}
-                        </button>
-
-                        <button
-                          onClick={() => {
-                            setEditingDownloadId(item.id);
-                            setDownloadTitle(item.title);
-                            setDownloadCategory(item.category);
-                            setDownloadSize(item.fileSize);
-                            setDownloadUrl(item.fileUrl || '');
-                            setDownloadActive(item.isActive !== false);
-                            setDownloadSortOrder(item.sortOrder ?? item.order ?? 1);
-                          }}
-                          className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 text-slate-700 flex items-center gap-1 cursor-pointer"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-
-                        {deletingDownloadId === item.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => handleDeleteDownload(item.id)}
-                              className="px-2.5 py-1 text-xs bg-red-600 hover:bg-red-700 text-white font-bold rounded-md cursor-pointer"
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              onClick={() => setDeletingDownloadId(null)}
-                              className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setDeletingDownloadId(item.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                            title="Delete PDF"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* TAB: LEARNING RESOURCES (ADD / EDIT / DELETE / SYNC)           */}
-          {/* ============================================================== */}
-          {activeTab === 'learningResources' && (
-            <div className="space-y-6">
-              {/* Header Banner */}
-              <div className="bg-gradient-to-r from-[#071738] to-[#123675] text-white p-6 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm border border-amber-500/20">
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400 text-slate-950">
-                      Academic Resources
-                    </span>
-                    <span className="text-xs text-amber-200">Classes Pre-Primary to 10</span>
-                  </div>
-                  <h3 className="text-lg font-serif font-bold text-white">
-                    CBSE & NCERT Learning Resources Management
-                  </h3>
-                  <p className="text-xs text-slate-300 max-w-xl">
-                    Manage textbooks, official NCERT portals, worksheets, and syllabus links displayed on the public Learning Resources page.
-                  </p>
-                </div>
-
+            {activeTab === 'learningResources' && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleSeedDefaultResources}
                   disabled={isSeeding}
-                  className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition-all flex items-center gap-2 shrink-0 cursor-pointer"
+                  className="px-3.5 py-2.5 min-h-[42px] rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-slate-950" />
-                  <span>{isSeeding ? 'Syncing...' : 'Restore Verified NCERT Resources'}</span>
+                  <Sparkles className="w-3.5 h-3.5 text-[#C99A3B]" />
+                  <span>{isSeeding ? 'Syncing...' : 'Sync NCERT Defaults'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openAddResourceModal}
+                  className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-[#D8B25E]" />
+                  <span>Add New Resource</span>
                 </button>
               </div>
+            )}
 
-              {/* Grid: Form (Left) & List (Right) */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                {/* Form Column */}
-                <form
-                  onSubmit={handleSaveResource}
-                  className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs"
-                >
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                        {editingResourceId ? 'Edit Learning Resource' : 'Add New Learning Resource'}
-                      </h4>
-                      <p className="text-[11px] text-slate-500">
-                        {editingResourceId ? 'Updating selected resource' : 'Create a book, worksheet, or curriculum link'}
-                      </p>
-                    </div>
-                    {editingResourceId && (
-                      <button
-                        type="button"
-                        onClick={resetResourceForm}
-                        className="text-xs text-amber-700 hover:underline cursor-pointer"
-                      >
-                        Cancel Edit
-                      </button>
-                    )}
-                  </div>
+            {activeTab === 'gallery' && (
+              <button
+                type="button"
+                onClick={openAddGalleryModal}
+                className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[#D8B25E]" />
+                <span>Add Photo / Album</span>
+              </button>
+            )}
+          </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Resource / Textbook Title *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={200}
-                      value={resTitle}
-                      onChange={(e) => setResTitle(e.target.value)}
-                      placeholder="e.g. Class 6 Curiosity (New NCERT Science)"
-                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                    />
-                  </div>
+          {statusBanner && (
+            <ToastBanner banner={statusBanner} onDismiss={() => setStatusBanner(null)} />
+          )}
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Class Level *
-                      </label>
-                      <select
-                        value={resClassLevel}
-                        onChange={(e) => setResClassLevel(e.target.value)}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      >
-                        <option value="All Classes">All Classes</option>
-                        <option value="Pre-Primary">Pre-Primary</option>
-                        <option value="Class 1">Class 1</option>
-                        <option value="Class 2">Class 2</option>
-                        <option value="Class 3">Class 3</option>
-                        <option value="Class 4">Class 4</option>
-                        <option value="Class 5">Class 5</option>
-                        <option value="Class 6">Class 6</option>
-                        <option value="Class 7">Class 7</option>
-                        <option value="Class 8">Class 8</option>
-                        <option value="Class 9">Class 9</option>
-                        <option value="Class 10">Class 10</option>
-                      </select>
-                    </div>
+          {/* ============================================================== */}
+          {/* MODULE 1: DASHBOARD OVERVIEW                                   */}
+          {/* ============================================================== */}
+          {activeTab === 'overview' && (
+            <AdminOverview
+              notices={notices}
+              downloads={downloads}
+              learningResources={learningResources}
+              gallery={gallery}
+              inquiries={activeInquiries}
+              studentResults={studentResults}
+              inquiriesLoading={inquiriesLoading}
+              resultsLoading={resultsLoading}
+              onNavigate={handleSelectNav}
+              onQuickAddNotice={() => {
+                setActiveTab('notices');
+                openAddNoticeModal();
+              }}
+              onQuickAddDownload={() => {
+                setActiveTab('downloads');
+                openAddDownloadModal();
+              }}
+              onQuickAddResource={() => {
+                setActiveTab('learningResources');
+                openAddResourceModal();
+              }}
+              onQuickAddGallery={() => {
+                setActiveTab('gallery');
+                openAddGalleryModal();
+              }}
+              onEditNotice={(item) => {
+                setActiveTab('notices');
+                openEditNoticeModal(item);
+              }}
+              onEditDownload={(item) => {
+                setActiveTab('downloads');
+                openEditDownloadModal(item);
+              }}
+              onEditResource={(item) => {
+                setActiveTab('learningResources');
+                openEditResourceModal(item);
+              }}
+            />
+          )}
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Subject *
-                      </label>
-                      <select
-                        value={resSubject}
-                        onChange={(e) => setResSubject(e.target.value)}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      >
-                        <option value="Mathematics">Mathematics</option>
-                        <option value="Science">Science</option>
-                        <option value="English">English</option>
-                        <option value="Hindi">Hindi</option>
-                        <option value="Social Science">Social Science</option>
-                        <option value="EVS">EVS</option>
-                        <option value="Sanskrit">Sanskrit</option>
-                        <option value="AI & STEM">AI & STEM</option>
-                        <option value="General">General</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Category
-                      </label>
-                      <select
-                        value={resCategory}
-                        onChange={(e) => setResCategory(e.target.value as any)}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      >
-                        <option value="NCERT Textbooks">NCERT Textbooks</option>
-                        <option value="Worksheets & Practice">Worksheets & Practice</option>
-                        <option value="CBSE Syllabus">CBSE Syllabus</option>
-                        <option value="Sample Papers">Sample Papers</option>
-                        <option value="Digital Interactive">Digital Interactive</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Official Source Name
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={100}
-                        value={resOfficialSource}
-                        onChange={(e) => setResOfficialSource(e.target.value)}
-                        placeholder="e.g. NCERT Portal, DIKSHA"
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Resource URL with Quick Fill suggestions */}
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Resource URL / Link *
-                    </label>
-                    <input
-                      type="url"
-                      required
-                      value={resUrl}
-                      onChange={(e) => setResUrl(e.target.value)}
-                      placeholder="https://ncert.nic.in/textbook.php"
-                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none mb-2 font-mono text-xs"
-                    />
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase">Quick URL:</span>
-                      {[
-                        { label: 'NCERT Portal', url: 'https://ncert.nic.in/textbook.php' },
-                        { label: 'DIKSHA', url: 'https://diksha.gov.in/' },
-                        { label: 'CBSE Academic', url: 'https://cbseacademic.nic.in/' },
-                        { label: 'ePathshala', url: 'https://epathshala.nic.in/' },
-                        { label: 'NCERT Exemplar', url: 'https://ncert.nic.in/exemplar-problems.php' },
-                      ].map((s) => (
-                        <button
-                          key={s.label}
-                          type="button"
-                          onClick={() => {
-                            setResUrl(s.url);
-                            setResOfficialSource(s.label);
-                          }}
-                          className="text-[10px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
-                        >
-                          {s.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Brief Description / Study Guidance
-                    </label>
-                    <textarea
-                      rows={3}
-                      maxLength={1000}
-                      value={resDescription}
-                      onChange={(e) => setResDescription(e.target.value)}
-                      placeholder="e.g. Activity-based numeracy, shapes, spatial awareness, and introductory multiplication sets."
-                      className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none resize-none"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 items-center pt-2">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Display Order
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={1000}
-                        value={resSortOrder}
-                        onChange={(e) => setResSortOrder(Number(e.target.value) || 1)}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-4">
-                      <input
-                        type="checkbox"
-                        id="resActiveToggle"
-                        checked={resActive}
-                        onChange={(e) => setResActive(e.target.checked)}
-                        className="w-4 h-4 text-amber-600 rounded border-slate-300 focus:ring-amber-500 cursor-pointer"
-                      />
-                      <label
-                        htmlFor="resActiveToggle"
-                        className="text-xs font-semibold text-slate-700 cursor-pointer"
-                      >
-                        Publish to Public Page
-                      </label>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={savingResource}
-                    className="w-full bg-[#081836] hover:bg-[#0e2759] text-white py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
+          {/* ============================================================== */}
+          {/* MODULE 2: NOTICE BOARD MANAGEMENT                              */}
+          {/* ============================================================== */}
+          {activeTab === 'notices' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                <SearchInput
+                  value={noticeSearch}
+                  onChange={(v) => {
+                    setNoticeSearch(v);
+                    setNoticePage(1);
+                  }}
+                  placeholder="Search notices by headline, content, or date..."
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={noticeFilterCat}
+                    onChange={(e) => {
+                      setNoticeFilterCat(e.target.value);
+                      setNoticePage(1);
+                    }}
+                    aria-label="Filter notices by category"
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700"
                   >
-                    <Check className="w-4 h-4 text-amber-400" />
-                    <span>
-                      {savingResource
-                        ? 'Saving...'
-                        : editingResourceId
-                        ? 'Update Learning Resource'
-                        : 'Add Learning Resource'}
-                    </span>
-                  </button>
-                </form>
+                    <option value="All">All Categories</option>
+                    <option value="Admissions">Admissions</option>
+                    <option value="Academic">Academic</option>
+                    <option value="Examinations">Examinations</option>
+                    <option value="Events">Events</option>
+                    <option value="General">General</option>
+                  </select>
 
-                {/* List Column */}
-                <div className="lg:col-span-7 space-y-4">
-                  {/* Search & Filter Bar */}
-                  <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xs">
-                    <div className="relative flex-1">
-                      <input
-                        type="text"
-                        value={resAdminSearch}
-                        onChange={(e) => setResAdminSearch(e.target.value)}
-                        placeholder="Filter by title, subject, or class..."
-                        className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-slate-500 font-bold">Class:</span>
-                      <select
-                        value={resAdminFilterClass}
-                        onChange={(e) => setResAdminFilterClass(e.target.value)}
-                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                  <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+                    {(['all', 'urgent', 'standard'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          setNoticeFilterPriority(mode);
+                          setNoticePage(1);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                          noticeFilterPriority === mode
+                            ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1E3B]'
+                        }`}
                       >
-                        <option value="All">All Classes</option>
-                        <option value="Pre-Primary">Pre-Primary</option>
-                        <option value="Class 1">Class 1</option>
-                        <option value="Class 2">Class 2</option>
-                        <option value="Class 3">Class 3</option>
-                        <option value="Class 4">Class 4</option>
-                        <option value="Class 5">Class 5</option>
-                        <option value="Class 6">Class 6</option>
-                        <option value="Class 7">Class 7</option>
-                        <option value="Class 8">Class 8</option>
-                        <option value="Class 9">Class 9</option>
-                        <option value="Class 10">Class 10</option>
-                      </select>
-                    </div>
+                        {mode}
+                      </button>
+                    ))}
                   </div>
+                </div>
+              </div>
 
-                  {/* List of Resources */}
-                  <div className="space-y-3">
-                    {learningResources
-                      .filter((item) => {
-                        if (resAdminFilterClass !== 'All') {
-                          if (item.classLevel !== resAdminFilterClass && item.classLevel !== 'All Classes') {
-                            return false;
-                          }
-                        }
-                        if (resAdminSearch.trim()) {
-                          const q = resAdminSearch.toLowerCase();
-                          const matchT = item.title.toLowerCase().includes(q);
-                          const matchS = item.subject?.toLowerCase().includes(q);
-                          const matchC = item.classLevel?.toLowerCase().includes(q);
-                          if (!matchT && !matchS && !matchC) return false;
-                        }
-                        return true;
-                      })
-                      .map((item) => (
-                        <div
-                          key={item.id}
-                          className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:border-amber-400/50 transition-all"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 mb-1 flex-wrap">
-                              <span className="bg-[#0a1e3f] text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded">
-                                {item.classLevel}
-                              </span>
-                              <span className="bg-slate-100 text-slate-700 text-[10px] font-semibold px-2 py-0.5 rounded">
-                                {item.subject}
-                              </span>
-                              <span className="text-[10px] text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">
+              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+                {pagedNotices.length === 0 ? (
+                  <EmptyState
+                    icon={<Bell className="w-5 h-5" />}
+                    title="No notices match your filter"
+                    description="Publish a new notice or adjust your search criteria to view official circulars."
+                    actionLabel="Add New Notice"
+                    onAction={openAddNoticeModal}
+                  />
+                ) : (
+                  <>
+                    {/* Desktop Table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                            <th className="px-5 py-3">Notice Headline</th>
+                            <th className="px-4 py-3">Category</th>
+                            <th className="px-4 py-3">Date Label</th>
+                            <th className="px-4 py-3">Status</th>
+                            <th className="px-5 py-3 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {pagedNotices.map((item) => (
+                            <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                              <td className="px-5 py-3.5 max-w-md">
+                                <div className="font-semibold text-slate-900 truncate">
+                                  {item.title}
+                                </div>
+                                <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
+                                  {item.content}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3.5 text-slate-700 font-medium whitespace-nowrap">
                                 {item.category}
-                              </span>
-                              {item.isActive === false && (
-                                <span className="bg-red-100 text-red-800 text-[10px] font-bold px-2 py-0.5 rounded">
-                                  Hidden
-                                </span>
-                              )}
+                              </td>
+                              <td className="px-4 py-3.5 text-slate-500 whitespace-nowrap tabular-nums">
+                                {item.dateLabel}
+                              </td>
+                              <td className="px-4 py-3.5 whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  <StatusLabel tone="published" label="Published" />
+                                  {item.isImportant && <StatusLabel tone="urgent" label="Urgent" />}
+                                </div>
+                              </td>
+                              <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditNoticeModal(item)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => requestDeleteNotice(item)}
+                                    aria-label={`Delete ${item.title}`}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Cards */}
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {pagedNotices.map((item) => (
+                        <div key={item.id} className="p-4 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                            <span>
+                              {item.category} · {item.dateLabel}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <StatusLabel tone="published" label="Published" />
+                              {item.isImportant && <StatusLabel tone="urgent" label="Urgent" />}
                             </div>
-
-                            <h5 className="font-bold text-sm text-slate-900 truncate">
-                              {item.title}
-                            </h5>
-
-                            <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
-                              {item.description || 'No description provided.'}
-                            </p>
-
-                            <a
-                              href={item.resourceUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[11px] text-blue-600 hover:underline truncate inline-flex items-center gap-1 mt-1 max-w-md"
-                            >
-                              <ExternalLink className="w-3 h-3 shrink-0" />
-                              <span className="truncate">{item.resourceUrl}</span>
-                            </a>
                           </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
+                          <h4 className="font-semibold text-sm text-slate-900">{item.title}</h4>
+                          <p className="text-xs text-slate-600 line-clamp-2">{item.content}</p>
+                          <div className="flex items-center gap-2 pt-1">
                             <button
                               type="button"
-                              onClick={() => handleToggleResourceActive(item)}
-                              className={`px-2.5 py-1 text-xs rounded-md font-semibold cursor-pointer border ${
-                                item.isActive !== false
-                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              }`}
-                            >
-                              {item.isActive !== false ? 'Hide' : 'Publish'}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleEditResourceSelect(item)}
-                              className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 text-slate-700 flex items-center gap-1 cursor-pointer"
+                              onClick={() => openEditNoticeModal(item)}
+                              className="flex-1 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                               <span>Edit</span>
                             </button>
-
-                            {deletingResourceId === item.id ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteResource(item.id)}
-                                  className="px-2.5 py-1 text-xs bg-red-600 hover:bg-red-700 text-white font-bold rounded-md cursor-pointer"
-                                >
-                                  Confirm
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeletingResourceId(null)}
-                                  className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setDeletingResourceId(item.id)}
-                                className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                                title="Delete Resource"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => requestDeleteNotice(item)}
+                              className="px-3.5 py-2 min-h-[40px] rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
                           </div>
                         </div>
                       ))}
+                    </div>
+                  </>
+                )}
 
-                    {learningResources.length === 0 && (
-                      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-500 text-xs">
-                        No learning resources added yet. Click "Restore Verified NCERT Resources" to populate standard curriculum links.
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <PaginationBar
+                  page={safeNoticePage}
+                  pageSize={PAGE_SIZE}
+                  totalItems={filteredNotices.length}
+                  onPageChange={setNoticePage}
+                />
               </div>
             </div>
           )}
 
           {/* ============================================================== */}
-          {/* TAB: CAMPUS LIFE & PHOTO GALLERY MANAGEMENT */}
+          {/* MODULE 3: PDF DOWNLOADS MANAGEMENT                             */}
           {/* ============================================================== */}
-          {activeTab === 'gallery' && (
-            <div className="space-y-8">
-              {/* Global Section ON/OFF Toggle Banner */}
-              <div className={`p-6 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                settingsForm.campusLifeActive !== false
-                  ? 'bg-gradient-to-r from-emerald-900 to-slate-900 text-white border-emerald-700/60 shadow-md'
-                  : 'bg-gradient-to-r from-slate-800 to-slate-900 text-slate-300 border-slate-700 shadow-xs'
-              }`}>
-                <div className="space-y-1 max-w-2xl">
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full ${
-                      settingsForm.campusLifeActive !== false
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'bg-red-500 text-white'
-                    }`}>
-                      {settingsForm.campusLifeActive !== false ? 'SECTION IS LIVE ON WEBSITE' : 'SECTION IS TURNED OFF'}
-                    </span>
-                    <span className="text-xs text-amber-300/80">• Campus Life Feature</span>
-                  </div>
-                  <h3 className="text-lg font-serif font-bold text-white">
-                    Campus Life & Event Photo Carousel Section
-                  </h3>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    {settingsForm.campusLifeActive !== false
-                      ? 'The Campus Life page, top navigation menu, home page featured carousel, and footer links are active and visible to parents and visitors.'
-                      : 'The Campus Life section is currently turned off and hidden from all public navigation menus and pages.'}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleToggleCampusLifeSection}
-                  className={`px-5 py-3 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer shadow flex items-center justify-center gap-2 shrink-0 ${
-                    settingsForm.campusLifeActive !== false
-                      ? 'bg-red-600 hover:bg-red-500 text-white'
-                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black'
-                  }`}
-                >
-                  <Eye className="w-4 h-4" />
-                  <span>
-                    {settingsForm.campusLifeActive !== false
-                      ? 'Turn OFF Campus Life Section'
-                      : 'Turn ON Campus Life Section'}
-                  </span>
-                </button>
-              </div>
-
-              {/* Form & List Grid */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                {/* Form Column */}
-                <form onSubmit={handleSaveGallery} className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                        {editingGalleryId ? 'Edit Photo / Group Album' : 'Add Photo or Group Carousel'}
-                      </h3>
-                      <p className="text-[11px] text-slate-500">
-                        Supports direct links hosted on <strong className="text-amber-700">imgbb.com</strong>
-                      </p>
-                    </div>
-                    {editingGalleryId && (
-                      <button
-                        type="button"
-                        onClick={resetGalleryForm}
-                        className="text-xs text-amber-700 hover:underline cursor-pointer"
-                      >
-                        Cancel Edit
-                      </button>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Event / Photo Title *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={160}
-                      value={galleryTitle}
-                      onChange={(e) => setGalleryTitle(e.target.value)}
-                      placeholder="e.g. AI Robotics & STEM Studio in Action"
-                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
-                      <select
-                        value={galleryCategory}
-                        onChange={(e) => setGalleryCategory(e.target.value as any)}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      >
-                        <option value="Events">Events</option>
-                        <option value="Facilities">Facilities</option>
-                        <option value="Campus Life">Campus Life</option>
-                        <option value="Sports">Sports</option>
-                        <option value="Academic">Academic</option>
-                        <option value="Celebrations">Celebrations</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Date / Session Label</label>
-                      <input
-                        type="text"
-                        value={galleryDateLabel}
-                        onChange={(e) => setGalleryDateLabel(e.target.value)}
-                        placeholder="e.g. October 2026"
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Mode Selector: Single Photo vs Group Photo Carousel */}
-                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <label className="block text-xs font-bold text-slate-800 mb-2">
-                      Photo Display Mode:
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setGalleryType('single')}
-                        className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer border ${
-                          galleryType === 'single'
-                            ? 'bg-[#0a1e3f] text-white border-[#0a1e3f] shadow-xs'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Single Photo</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setGalleryType('group');
-                          if (!galleryImageUrls || galleryImageUrls.length < 2) {
-                            setGalleryImageUrls([galleryImageUrl || 'https://i.ibb.co/7xDcBy4c/IMG-20261018-WA0011.jpg', '', '']);
-                          }
-                        }}
-                        className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer border ${
-                          galleryType === 'group'
-                            ? 'bg-[#0a1e3f] text-white border-[#0a1e3f] shadow-xs'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        <Layers className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Group Carousel (Multi-Slide)</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Option 1: Single Photo URL Input */}
-                  {galleryType === 'single' && (
-                    <div className="space-y-3 p-3.5 bg-amber-50/60 rounded-xl border border-amber-200/80">
-                      <div className="flex items-center justify-between">
-                        <label className="block text-xs font-bold text-amber-950">
-                          Direct Image URL (imgbb.com link) *
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setGalleryImageUrl('https://i.ibb.co/7xDcBy4c/IMG-20261018-WA0011.jpg')}
-                          className="text-[10px] font-bold text-amber-900 bg-amber-200 hover:bg-amber-300 px-2 py-0.5 rounded cursor-pointer transition-colors"
-                        >
-                          Paste Sample Link
-                        </button>
-                      </div>
-
-                      <input
-                        type="url"
-                        required
-                        value={galleryImageUrl}
-                        onChange={(e) => setGalleryImageUrl(e.target.value)}
-                        placeholder="https://i.ibb.co/7xDcBy4c/IMG-20261018-WA0011.jpg"
-                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none font-mono"
-                      />
-                      <p className="text-[10px] text-slate-500">
-                        Copy the direct image URL from imgbb (ending with .jpg, .png, or direct i.ibb.co link).
-                      </p>
-
-                      {/* Single Photo Preview */}
-                      {galleryImageUrl && (
-                        <div className="relative rounded-lg overflow-hidden border border-slate-300 bg-slate-100 h-36 flex items-center justify-center">
-                          <img
-                            src={galleryImageUrl}
-                            alt="Live Preview"
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.currentTarget as HTMLImageElement).src =
-                                'https://images.unsplash.com/photo-1580582932707-520aed937b7b?auto=format&fit=crop&w=600&q=80';
-                            }}
-                          />
-                          <span className="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-2 py-0.5 rounded font-mono">
-                            Live Preview
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Option 2: Group Photo Carousel Inputs */}
-                  {galleryType === 'group' && (
-                    <div className="space-y-3 p-3.5 bg-blue-50/60 rounded-xl border border-blue-200/80">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <label className="block text-xs font-bold text-blue-950">
-                            Group Photos (Automatic Multi-Slide Carousel)
-                          </label>
-                          <span className="text-[10px] text-blue-800">
-                            Add 3-4 (or more) photos. They slide automatically!
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setGalleryImageUrls([
-                              'https://i.ibb.co/7xDcBy4c/IMG-20261018-WA0011.jpg',
-                              'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1200&q=80',
-                              'https://images.unsplash.com/photo-1581092918056-0c4c3acd3789?auto=format&fit=crop&w=1200&q=80',
-                              'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1200&q=80',
-                            ]);
-                          }}
-                          className="text-[10px] font-bold text-blue-900 bg-blue-200 hover:bg-blue-300 px-2 py-0.5 rounded cursor-pointer transition-colors"
-                        >
-                          Fill 4 Sample Photos
-                        </button>
-                      </div>
-
-                      {/* Individual Slide Inputs */}
-                      <div className="space-y-2">
-                        {galleryImageUrls.map((url, idx) => (
-                          <div key={idx} className="flex items-center gap-2">
-                            <span className="w-14 text-[10px] font-bold text-slate-600 shrink-0">
-                              Slide #{idx + 1}
-                            </span>
-                            <input
-                              type="url"
-                              value={url}
-                              onChange={(e) => {
-                                const copy = [...galleryImageUrls];
-                                copy[idx] = e.target.value;
-                                setGalleryImageUrls(copy);
-                              }}
-                              placeholder={`https://i.ibb.co/... (Photo ${idx + 1})`}
-                              className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
-                            />
-                            {galleryImageUrls.length > 2 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setGalleryImageUrls(galleryImageUrls.filter((_, i) => i !== idx));
-                                }}
-                                className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                                title="Remove Slide"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setGalleryImageUrls([...galleryImageUrls, ''])}
-                          className="text-xs font-semibold text-blue-900 bg-blue-100 hover:bg-blue-200 px-3 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Add Another Photo Slide</span>
-                        </button>
-                      </div>
-
-                      {/* Quick Multi-line paste area */}
-                      <div className="pt-2 border-t border-blue-200">
-                        <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                          Quick Bulk Paste: Multiple imgbb URLs (one per line)
-                        </label>
-                        <div className="flex gap-2">
-                          <textarea
-                            rows={2}
-                            value={galleryBulkUrls}
-                            onChange={(e) => setGalleryBulkUrls(e.target.value)}
-                            placeholder="https://i.ibb.co/photo1.jpg&#10;https://i.ibb.co/photo2.jpg&#10;https://i.ibb.co/photo3.jpg"
-                            className="flex-1 p-2 text-xs bg-white border border-slate-300 rounded-lg font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-400"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const lines = galleryBulkUrls
-                                .split('\n')
-                                .map((l) => l.trim())
-                                .filter((l) => l.length > 0);
-                              if (lines.length > 0) {
-                                setGalleryImageUrls(lines);
-                                showMessage('success', `Loaded ${lines.length} slide URLs from list!`);
-                              }
-                            }}
-                            className="px-3 py-1.5 bg-[#0a1e3f] hover:bg-[#122e5e] text-white text-xs font-semibold rounded-lg cursor-pointer shrink-0"
-                          >
-                            Apply
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Group Carousel Interactive Mini-Preview */}
-                      {galleryImageUrls.filter((u) => u.trim().length > 0).length > 0 && (
-                        <div className="mt-3 p-3 bg-white rounded-xl border border-blue-200 space-y-2">
-                          <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
-                            <span>Carousel Interactive Preview:</span>
-                            <span className="text-blue-600">
-                              Slide {previewSlideIdx + 1} of{' '}
-                              {galleryImageUrls.filter((u) => u.trim().length > 0).length}
-                            </span>
-                          </div>
-
-                          <div className="relative rounded-lg overflow-hidden h-40 bg-slate-900 flex items-center justify-center">
-                            <img
-                              src={
-                                galleryImageUrls.filter((u) => u.trim().length > 0)[
-                                  previewSlideIdx %
-                                    Math.max(
-                                      1,
-                                      galleryImageUrls.filter((u) => u.trim().length > 0).length
-                                    )
-                                ] || 'https://i.ibb.co/7xDcBy4c/IMG-20261018-WA0011.jpg'
-                              }
-                              alt="Carousel Slide Preview"
-                              className="w-full h-full object-cover transition-opacity duration-300"
-                              onError={(e) => {
-                                (e.currentTarget as HTMLImageElement).src =
-                                  'https://images.unsplash.com/photo-1581092918056-0c4c3acd3789?auto=format&fit=crop&w=600&q=80';
-                              }}
-                            />
-
-                            {/* Left / Right arrows */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const valid = galleryImageUrls.filter((u) => u.trim().length > 0);
-                                setPreviewSlideIdx((prev) => (prev > 0 ? prev - 1 : valid.length - 1));
-                              }}
-                              className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/90 cursor-pointer"
-                            >
-                              <ChevronLeft className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const valid = galleryImageUrls.filter((u) => u.trim().length > 0);
-                                setPreviewSlideIdx((prev) => (prev + 1) % valid.length);
-                              }}
-                              className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/90 cursor-pointer"
-                            >
-                              <ChevronRight className="w-4 h-4" />
-                            </button>
-
-                            {/* Slide Counter Pill */}
-                            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/70 backdrop-blur-xs text-white text-[9px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                              <Layers className="w-3 h-3 text-amber-400" />
-                              <span>
-                                {previewSlideIdx + 1} / {galleryImageUrls.filter((u) => u.trim().length > 0).length}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Description / Caption
-                    </label>
-                    <textarea
-                      rows={2}
-                      maxLength={300}
-                      value={galleryDescription}
-                      onChange={(e) => setGalleryDescription(e.target.value)}
-                      placeholder="e.g. Students demonstrating robotics projects at the annual AI innovation exhibition."
-                      className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={galleryActive}
-                        onChange={(e) => setGalleryActive(e.target.checked)}
-                        className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                      />
-                      <span>Show in Campus Life Gallery (Active)</span>
-                    </label>
-
-                    <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                      <span>Order:</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={100}
-                        value={gallerySortOrder}
-                        onChange={(e) => setGallerySortOrder(Number(e.target.value) || 1)}
-                        className="w-14 px-2 py-1 text-xs border border-slate-300 rounded text-center"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={savingGallery}
-                    className="w-full py-3 px-4 bg-[#081836] hover:bg-[#122e5e] text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
-                  >
-                    <Plus className="w-4 h-4 text-amber-400" />
-                    <span>
-                      {savingGallery
-                        ? 'Saving to Campus Life...'
-                        : editingGalleryId
-                        ? 'Update Gallery Item'
-                        : 'Publish to Campus Life'}
-                    </span>
-                  </button>
-                </form>
-
-                {/* List Column */}
-                <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 shadow-xs">
-                  <div className="p-5 flex items-center justify-between">
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900 font-serif">
-                        Managed Campus Life Photos & Group Albums ({gallery.length})
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Toggle live visibility, edit image links, or delete items.
-                      </p>
-                    </div>
-                    <span className="text-xs font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
-                      Firestore: gallery
-                    </span>
-                  </div>
-
-                  {gallery.length === 0 ? (
-                    <div className="p-10 text-center text-sm text-slate-500 space-y-2">
-                      <Camera className="w-8 h-8 mx-auto text-slate-400" />
-                      <p>No photos or group albums added yet.</p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setGalleryTitle('Crownbridge Campus Highlights');
-                          setGalleryImageUrl('https://i.ibb.co/7xDcBy4c/IMG-20261018-WA0011.jpg');
-                        }}
-                        className="text-xs font-semibold text-amber-700 hover:underline cursor-pointer"
-                      >
-                        Click to add sample photo from imgbb
-                      </button>
-                    </div>
-                  ) : (
-                    gallery.map((item) => (
-                      <div
-                        key={item.id}
-                        className="p-5 flex items-start justify-between gap-4 hover:bg-slate-50/60 transition-colors"
-                      >
-                        <div className="flex items-start gap-4 min-w-0">
-                          {/* Image Thumbnail */}
-                          <div className="w-20 h-16 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative group">
-                            <img
-                              src={item.imageUrl}
-                              alt={item.title}
-                              className="w-full h-full object-cover"
-                              onError={(e) => {
-                                (e.currentTarget as HTMLImageElement).src =
-                                  'https://images.unsplash.com/photo-1580582932707-520aed937b7b?auto=format&fit=crop&w=300&q=80';
-                              }}
-                            />
-                            {item.type === 'group' && (
-                              <span className="absolute bottom-0.5 right-0.5 bg-black/80 text-white text-[9px] px-1 rounded font-bold flex items-center gap-0.5">
-                                <Layers className="w-2.5 h-2.5 text-amber-400" />
-                                {item.imageUrls?.length || 2}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                                  item.isActive !== false
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-slate-200 text-slate-600'
-                                }`}
-                              >
-                                {item.isActive !== false ? 'ACTIVE ON SITE' : 'HIDDEN'}
-                              </span>
-
-                              <span
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                                  item.type === 'group'
-                                    ? 'bg-blue-100 text-blue-800'
-                                    : 'bg-purple-100 text-purple-800'
-                                }`}
-                              >
-                                {item.type === 'group'
-                                  ? `Group Carousel (${item.imageUrls?.length || 3} Slides)`
-                                  : 'Single Photo'}
-                              </span>
-
-                              <span className="text-xs text-slate-500">• {item.category}</span>
-                              {item.dateLabel && (
-                                <span className="text-xs text-slate-400">({item.dateLabel})</span>
-                              )}
-                            </div>
-
-                            <h4 className="font-bold text-slate-900 text-sm truncate">{item.title}</h4>
-                            {item.description && (
-                              <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
-                                {item.description}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleGalleryActive(item)}
-                            className={`px-2.5 py-1 text-xs rounded-md font-semibold cursor-pointer border ${
-                              item.isActive !== false
-                                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                            }`}
-                          >
-                            {item.isActive !== false ? 'Hide' : 'Show'}
-                          </button>
-
-                          <button
-                            onClick={() => handleEditGallery(item)}
-                            className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 text-slate-700 flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
-
-                          {deletingGalleryId === item.id ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                onClick={() => handleDeleteGallery(item.id)}
-                                className="px-2.5 py-1 text-xs bg-red-600 hover:bg-red-700 text-white font-bold rounded-md cursor-pointer"
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                onClick={() => setDeletingGalleryId(null)}
-                                className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => setDeletingGalleryId(item.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                              title="Delete Photo / Album"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* TAB 3: PUBLIC INFO BULLETIN & PROSPECTUS */}
-          {/* ============================================================== */}
-          {activeTab === 'publicInfo' && (
-            <div className="max-w-2xl bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 font-serif">
-                  Public Information & School Prospectus Bulletin
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Manage the official institutional brochure bulletin shown on the Downloads & Information page.
-                </p>
-              </div>
-
-              <form onSubmit={handleSaveSettings} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Bulletin Heading / Title
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={settingsForm.publicInfoTitle || ''}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, publicInfoTitle: e.target.value })}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Image / Document Asset URL
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={300}
-                    value={settingsForm.publicInfoImageUrl || ''}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, publicInfoImageUrl: e.target.value })}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Bulletin Brief Description
-                  </label>
-                  <textarea
-                    rows={3}
-                    maxLength={300}
-                    value={settingsForm.publicInfoDescription || ''}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, publicInfoDescription: e.target.value })}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer pt-2">
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.publicInfoActive !== false}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, publicInfoActive: e.target.checked })}
-                    className="rounded border-slate-300"
-                  />
-                  <span>Show Bulletin on Public Website</span>
-                </label>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 bg-[#081836] hover:bg-[#122e5e] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
-                >
-                  Save Prospectus Bulletin Settings
-                </button>
-              </form>
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* TAB 4: ADMISSION INQUIRIES */}
-          {/* ============================================================== */}
-          {activeTab === 'inquiries' && (
-            <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-              <div className="p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 font-serif">
-                    Parent Admission Inquiries ({activeInquiries.length})
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Real-time inquiries submitted via the public online form. Download as Excel/CSV or manage entries.
-                  </p>
-                </div>
-
+          {activeTab === 'downloads' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                <SearchInput
+                  value={downloadSearch}
+                  onChange={(v) => {
+                    setDownloadSearch(v);
+                    setDownloadPage(1);
+                  }}
+                  placeholder="Search PDFs by document title, category, or size..."
+                />
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleDownloadInquiriesCSV}
-                    disabled={filteredInquiries.length === 0}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                  <select
+                    value={downloadFilterCat}
+                    onChange={(e) => {
+                      setDownloadFilterCat(e.target.value);
+                      setDownloadPage(1);
+                    }}
+                    aria-label="Filter PDFs by category"
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download All ({filteredInquiries.length}) CSV</span>
-                  </button>
+                    <option value="All">All Categories</option>
+                    <option value="Forms">Admission Forms</option>
+                    <option value="Syllabus">Curriculum / Syllabus</option>
+                    <option value="Calendar">Academic Calendar</option>
+                    <option value="Hostel">Hostel Rules</option>
+                    <option value="General">General Information</option>
+                  </select>
 
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {(['all', 'new', 'contacted', 'enrolled', 'archived'] as const).map((st) => (
+                  <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+                    {(['all', 'published', 'draft'] as const).map((st) => (
                       <button
                         key={st}
                         type="button"
-                        onClick={() => setInquiryFilter(st)}
-                        className={`px-3 py-1 text-xs rounded-lg font-semibold uppercase cursor-pointer ${
-                          inquiryFilter === st
-                            ? 'bg-[#081836] text-white'
-                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        onClick={() => {
+                          setDownloadFilterStatus(st);
+                          setDownloadPage(1);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                          downloadFilterStatus === st
+                            ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1E3B]'
                         }`}
                       >
                         {st}
@@ -3563,635 +2902,1670 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              {inquiriesLoading ? (
-                <div className="p-8 text-center text-xs text-slate-500">Loading parent inquiries...</div>
-              ) : filteredInquiries.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">No inquiries found under this filter.</div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {filteredInquiries.map((inq) => (
-                    <div key={inq.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/60 transition-colors">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-sm text-slate-900">{inq.studentName}</span>
-                          <span className="text-xs font-medium px-2 py-0.5 bg-amber-50 text-amber-800 rounded">
-                            {inq.applyingForClass}
-                          </span>
-                          <span className="text-xs px-2 py-0.5 bg-slate-100 text-slate-700 rounded">
-                            {inq.preferredLanguage}
-                          </span>
-                          {inq.boardingType && (
-                            <span className="text-xs px-2 py-0.5 bg-blue-50 text-blue-700 rounded">
-                              {inq.boardingType}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-slate-600">
-                          Parent: <strong>{inq.parentName}</strong> • Phone:{' '}
-                          <a href={`tel:${inq.phone}`} className="text-blue-600 font-semibold underline">
-                            {inq.phone}
-                          </a>
-                          {inq.email && ` • Email: ${inq.email}`}
-                        </div>
-                        {inq.message && (
-                          <p className="text-xs text-slate-500 italic mt-1">&ldquo;{inq.message}&rdquo;</p>
-                        )}
-                      </div>
+              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+                {pagedDownloads.length === 0 ? (
+                  <EmptyState
+                    icon={<FileText className="w-5 h-5" />}
+                    title="No PDF documents found"
+                    description="Upload an admission form, syllabus PDF, or calendar link to publish it for parents."
+                    actionLabel="Add New PDF"
+                    onAction={openAddDownloadModal}
+                  />
+                ) : (
+                  <>
+                    {/* Desktop Table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                            <th className="px-5 py-3">Document Title</th>
+                            <th className="px-4 py-3">Category</th>
+                            <th className="px-4 py-3">File Info</th>
+                            <th className="px-4 py-3">Status</th>
+                            <th className="px-5 py-3 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {pagedDownloads.map((item) => {
+                            const isPub = item.isActive !== false;
+                            return (
+                              <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                                <td className="px-5 py-3.5 font-semibold text-slate-900 max-w-md truncate">
+                                  {item.title}
+                                </td>
+                                <td className="px-4 py-3.5 text-slate-700 font-medium whitespace-nowrap">
+                                  {item.category}
+                                </td>
+                                <td className="px-4 py-3.5 text-slate-500 whitespace-nowrap tabular-nums">
+                                  {item.fileSize}
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <StatusLabel
+                                    tone={isPub ? 'published' : 'draft'}
+                                    label={isPub ? 'Published' : 'Draft'}
+                                  />
+                                </td>
+                                <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleDownloadActive(item)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold cursor-pointer"
+                                    >
+                                      {isPub ? 'Set Draft' : 'Publish'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditDownloadModal(item)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => requestDeleteDownload(item)}
+                                      aria-label={`Delete ${item.title}`}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <select
-                          value={inq.status}
-                          onChange={(e) => handleUpdateInquiryStatus(inq.id, e.target.value as any)}
-                          className="text-xs font-semibold border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none cursor-pointer"
+                    {/* Mobile Cards */}
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {pagedDownloads.map((item) => {
+                        const isPub = item.isActive !== false;
+                        return (
+                          <div key={item.id} className="p-4 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                              <span>
+                                {item.category} · {item.fileSize}
+                              </span>
+                              <StatusLabel
+                                tone={isPub ? 'published' : 'draft'}
+                                label={isPub ? 'Published' : 'Draft'}
+                              />
+                            </div>
+                            <h4 className="font-semibold text-sm text-slate-900">{item.title}</h4>
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleDownloadActive(item)}
+                                className="px-3 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold"
+                              >
+                                {isPub ? 'Set Draft' : 'Publish'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditDownloadModal(item)}
+                                className="flex-1 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteDownload(item)}
+                                className="px-3 py-2 min-h-[40px] rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold inline-flex items-center justify-center"
+                                aria-label={`Delete ${item.title}`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                <PaginationBar
+                  page={safeDownloadPage}
+                  pageSize={PAGE_SIZE}
+                  totalItems={filteredDownloads.length}
+                  onPageChange={setDownloadPage}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* MODULE 4: LEARNING RESOURCES MANAGEMENT                        */}
+          {/* ============================================================== */}
+          {activeTab === 'learningResources' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                <SearchInput
+                  value={resAdminSearch}
+                  onChange={(v) => {
+                    setResAdminSearch(v);
+                    setResourcePage(1);
+                  }}
+                  placeholder="Search by textbook title, subject, class, or source..."
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={resAdminFilterClass}
+                    onChange={(e) => {
+                      setResAdminFilterClass(e.target.value);
+                      setResourcePage(1);
+                    }}
+                    aria-label="Filter learning resources by class"
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700"
+                  >
+                    <option value="All">All Classes</option>
+                    <option value="Pre-Primary">Pre-Primary</option>
+                    {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+                    {(['all', 'published', 'draft'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => {
+                          setResAdminFilterStatus(st);
+                          setResourcePage(1);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                          resAdminFilterStatus === st
+                            ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1E3B]'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+                {pagedResources.length === 0 ? (
+                  <EmptyState
+                    icon={<BookOpen className="w-5 h-5" />}
+                    title="No learning resources found"
+                    description="Add a verified NCERT textbook, CBSE syllabus, or practice worksheet link."
+                    actionLabel="Add New Resource"
+                    onAction={openAddResourceModal}
+                  />
+                ) : (
+                  <>
+                    {/* Desktop Table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                            <th className="px-5 py-3">Resource</th>
+                            <th className="px-4 py-3">Class &amp; Subject</th>
+                            <th className="px-4 py-3">Category</th>
+                            <th className="px-4 py-3">Status</th>
+                            <th className="px-5 py-3 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {pagedResources.map((item) => {
+                            const isPub = item.isActive !== false;
+                            return (
+                              <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                                <td className="px-5 py-3.5 max-w-md">
+                                  <div className="font-semibold text-slate-900 truncate">
+                                    {item.title}
+                                  </div>
+                                  <a
+                                    href={item.resourceUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[11px] text-[#0B1E3B] hover:underline inline-flex items-center gap-1 mt-0.5 max-w-xs truncate"
+                                  >
+                                    <ExternalLink className="w-3 h-3 text-[#C99A3B] shrink-0" />
+                                    <span className="truncate">{item.officialSource || item.resourceUrl}</span>
+                                  </a>
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <div className="font-medium text-slate-800">{item.classLevel}</div>
+                                  <div className="text-[11px] text-slate-500">{item.subject}</div>
+                                </td>
+                                <td className="px-4 py-3.5 text-slate-600 whitespace-nowrap">
+                                  {item.category}
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <StatusLabel
+                                    tone={isPub ? 'published' : 'draft'}
+                                    label={isPub ? 'Published' : 'Draft'}
+                                  />
+                                </td>
+                                <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleResourceActive(item)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold cursor-pointer"
+                                    >
+                                      {isPub ? 'Set Draft' : 'Publish'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditResourceModal(item)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => requestDeleteResource(item)}
+                                      aria-label={`Delete ${item.title}`}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Cards */}
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {pagedResources.map((item) => {
+                        const isPub = item.isActive !== false;
+                        return (
+                          <div key={item.id} className="p-4 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                              <span>
+                                {item.classLevel} · {item.subject}
+                              </span>
+                              <StatusLabel
+                                tone={isPub ? 'published' : 'draft'}
+                                label={isPub ? 'Published' : 'Draft'}
+                              />
+                            </div>
+                            <h4 className="font-semibold text-sm text-slate-900">{item.title}</h4>
+                            <p className="text-xs text-slate-500 line-clamp-1">
+                              {item.category} · {item.officialSource}
+                            </p>
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleResourceActive(item)}
+                                className="px-3 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold"
+                              >
+                                {isPub ? 'Set Draft' : 'Publish'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditResourceModal(item)}
+                                className="flex-1 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteResource(item)}
+                                className="px-3 py-2 min-h-[40px] rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold inline-flex items-center justify-center"
+                                aria-label={`Delete ${item.title}`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                <PaginationBar
+                  page={safeResourcePage}
+                  pageSize={PAGE_SIZE}
+                  totalItems={filteredResources.length}
+                  onPageChange={setResourcePage}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* MODULE 5: CAMPUS GALLERY MANAGEMENT                            */}
+          {/* ============================================================== */}
+          {activeTab === 'gallery' && (
+            <div className="space-y-4">
+              {/* Compact Visibility Control Row */}
+              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-[#0B1E3B]/5 text-[#0B1E3B] flex items-center justify-center shrink-0">
+                    {settingsForm.campusLifeActive !== false ? (
+                      <Eye className="w-4 h-4" />
+                    ) : (
+                      <EyeOff className="w-4 h-4 text-slate-400" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-display font-semibold text-sm text-[#0B1E3B]">
+                        Public Gallery Section
+                      </span>
+                      <StatusLabel
+                        tone={settingsForm.campusLifeActive !== false ? 'published' : 'draft'}
+                        label={settingsForm.campusLifeActive !== false ? 'Visible' : 'Hidden'}
+                      />
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      Controls whether Campus Gallery appears in the public website menu and pages.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleCampusLifeSection}
+                  className="px-3.5 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white hover:border-[#0B1E3B] text-[#0B1E3B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {settingsForm.campusLifeActive !== false ? 'Hide Gallery Section' : 'Show Gallery Section'}
+                </button>
+              </div>
+
+              {/* Search & Filter Toolbar */}
+              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                <SearchInput
+                  value={gallerySearch}
+                  onChange={(v) => {
+                    setGallerySearch(v);
+                    setGalleryPage(1);
+                  }}
+                  placeholder="Search photos or albums by title, category, or caption..."
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={galleryFilterCat}
+                    onChange={(e) => {
+                      setGalleryFilterCat(e.target.value);
+                      setGalleryPage(1);
+                    }}
+                    aria-label="Filter gallery by category"
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700"
+                  >
+                    <option value="All">All Categories</option>
+                    <option value="Events">Events</option>
+                    <option value="Facilities">Facilities</option>
+                    <option value="Campus Life">Campus Life</option>
+                    <option value="Sports">Sports</option>
+                    <option value="Academic">Academic</option>
+                    <option value="Celebrations">Celebrations</option>
+                  </select>
+
+                  <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+                    {(['all', 'published', 'draft'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => {
+                          setGalleryFilterStatus(st);
+                          setGalleryPage(1);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                          galleryFilterStatus === st
+                            ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1E3B]'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+                {pagedGallery.length === 0 ? (
+                  <EmptyState
+                    icon={<Camera className="w-5 h-5" />}
+                    title="No gallery photos found"
+                    description="Add single campus photographs or multi-slide event albums."
+                    actionLabel="Add Photo / Album"
+                    onAction={openAddGalleryModal}
+                  />
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {pagedGallery.map((item) => {
+                      const isPub = item.isActive !== false;
+                      return (
+                        <div
+                          key={item.id}
+                          className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
                         >
-                          <option value="new">New</option>
-                          <option value="contacted">Contacted</option>
-                          <option value="enrolled">Enrolled</option>
-                          <option value="archived">Archived</option>
-                        </select>
+                          <div className="flex items-start gap-3.5 min-w-0">
+                            <div className="w-20 h-14 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative">
+                              <img
+                                src={item.imageUrl}
+                                alt={item.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLImageElement).src = SCHOOL_ASSETS.aiLab;
+                                }}
+                              />
+                              {item.type === 'group' && (
+                                <span className="absolute bottom-1 right-1 bg-[#0B1E3B]/85 text-white text-[10px] px-1.5 py-0.5 rounded font-mono">
+                                  {item.imageUrls?.length || 2}
+                                </span>
+                              )}
+                            </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadSingleInquiry(inq)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
-                          title="Download this inquiry"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Download</span>
-                        </button>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                                <StatusLabel
+                                  tone={isPub ? 'published' : 'draft'}
+                                  label={isPub ? 'Published' : 'Draft'}
+                                />
+                                <span>{item.category}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {item.type === 'group'
+                                    ? `Carousel (${item.imageUrls?.length || 2} slides)`
+                                    : 'Single Photo'}
+                                </span>
+                              </div>
+                              <h4 className="font-semibold text-sm text-slate-900 truncate mt-1">
+                                {item.title}
+                              </h4>
+                              {item.description && (
+                                <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
+                                  {item.description}
+                                </p>
+                              )}
+                            </div>
+                          </div>
 
-                        {deletingInquiryId === inq.id ? (
-                          <div className="flex items-center gap-1 bg-red-50 px-2 py-1 rounded-lg border border-red-200">
-                            <span className="text-[10px] font-bold text-red-800 mr-1">Delete?</span>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <button
                               type="button"
-                              onClick={() => handleDeleteInquiry(inq.id)}
-                              className="px-2 py-0.5 bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold rounded cursor-pointer"
+                              onClick={() => handleToggleGalleryActive(item)}
+                              className="px-3 py-1.5 min-h-[36px] rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold cursor-pointer"
                             >
-                              Confirm
+                              {isPub ? 'Set Draft' : 'Publish'}
                             </button>
                             <button
                               type="button"
-                              onClick={() => setDeletingInquiryId(null)}
-                              className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-semibold rounded cursor-pointer"
+                              onClick={() => openEditGalleryModal(item)}
+                              className="px-3 py-1.5 min-h-[36px] rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
-                              Cancel
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestDeleteGallery(item)}
+                              aria-label={`Delete ${item.title}`}
+                              className="p-2 min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer flex items-center justify-center"
+                            >
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setDeletingInquiryId(inq.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors cursor-pointer"
-                            title="Delete this inquiry"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Delete</span>
-                          </button>
-                        )}
-                      </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <PaginationBar
+                  page={safeGalleryPage}
+                  pageSize={PAGE_SIZE}
+                  totalItems={filteredGallery.length}
+                  onPageChange={setGalleryPage}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* MODULE 6: STUDENTS & ACADEMIC RECORDS                          */}
+          {/* ============================================================== */}
+          {activeTab === 'students' && (
+            <AdminStudentsSection
+              enrolledInquiries={enrolledInquiries}
+              studentResults={studentResults}
+              inquiriesLoading={inquiriesLoading}
+              resultsLoading={resultsLoading}
+              defaultSession={siteSettings.academicSession}
+              savingResult={savingResult}
+              onSaveResult={handleSaveStudentResult}
+              onRequestDeleteResult={requestDeleteStudentResult}
+              onUpdateInquiryStatus={handleUpdateInquiryStatus}
+              onDownloadSingleInquiry={handleDownloadSingleInquiry}
+            />
+          )}
+
+          {/* ============================================================== */}
+          {/* MODULE 7: ADMISSION INQUIRIES (COMMUNICATION)                  */}
+          {/* ============================================================== */}
+          {activeTab === 'inquiries' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
+                  <SearchInput
+                    value={inquirySearch}
+                    onChange={(v) => {
+                      setInquirySearch(v);
+                      setInquiryPage(1);
+                    }}
+                    placeholder="Search student, parent, class, phone, or email..."
+                  />
+                  <div className="inline-flex p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
+                    {(['all', 'new', 'contacted', 'enrolled', 'archived'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => {
+                          setInquiryFilter(st);
+                          setInquiryPage(1);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize whitespace-nowrap cursor-pointer ${
+                          inquiryFilter === st
+                            ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                            : 'text-slate-600 hover:text-[#0B1E3B]'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadInquiriesCSV}
+                  disabled={filteredInquiries.length === 0}
+                  className="px-4 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#D8B25E]" />
+                  <span>Export CSV ({filteredInquiries.length})</span>
+                </button>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+                {inquiriesLoading ? (
+                  <div className="p-6 space-y-3">
+                    {[1, 2, 3, 4].map((i) => (
+                      <div key={i} className="h-14 rounded-lg bg-slate-100 animate-pulse" />
+                    ))}
+                  </div>
+                ) : pagedInquiries.length === 0 ? (
+                  <EmptyState
+                    icon={<Inbox className="w-5 h-5" />}
+                    title="No admission enquiries found"
+                    description="Enquiries submitted by parents on the public Admissions page will appear here in real time."
+                  />
+                ) : (
+                  <>
+                    {/* Desktop Table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                            <th className="px-5 py-3">Applicant</th>
+                            <th className="px-4 py-3">Class &amp; Preferences</th>
+                            <th className="px-4 py-3">Guardian Contact</th>
+                            <th className="px-4 py-3">Status</th>
+                            <th className="px-5 py-3 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {pagedInquiries.map((inq) => (
+                            <tr key={inq.id} className="hover:bg-slate-50/70 transition-colors">
+                              <td className="px-5 py-3.5 max-w-xs">
+                                <div className="font-semibold text-slate-900">{inq.studentName}</div>
+                                <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                                  {formatAdminTimestamp(inq.createdAt, 'Submitted')}
+                                </div>
+                                {inq.message && (
+                                  <p className="text-[11px] text-slate-500 line-clamp-1 mt-1 italic">
+                                    &ldquo;{inq.message}&rdquo;
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-4 py-3.5 whitespace-nowrap">
+                                <div className="font-medium text-slate-800">
+                                  {inq.applyingForClass}
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {inq.preferredLanguage} · {inq.boardingType || 'Day Scholar'}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <div className="font-medium text-slate-800">{inq.parentName}</div>
+                                <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                                  <a
+                                    href={`tel:${inq.phone}`}
+                                    className="text-[#0B1E3B] font-semibold hover:underline"
+                                  >
+                                    {inq.phone}
+                                  </a>
+                                  {inq.email ? ` · ${inq.email}` : ''}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3.5 whitespace-nowrap">
+                                <select
+                                  value={inq.status}
+                                  onChange={(e) =>
+                                    handleUpdateInquiryStatus(
+                                      inq.id,
+                                      e.target.value as AdmissionInquiryItem['status']
+                                    )
+                                  }
+                                  aria-label={`Status for ${inq.studentName}`}
+                                  className="px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white cursor-pointer"
+                                >
+                                  <option value="new">New</option>
+                                  <option value="contacted">Contacted</option>
+                                  <option value="enrolled">Enrolled</option>
+                                  <option value="archived">Archived</option>
+                                </select>
+                              </td>
+                              <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadSingleInquiry(inq)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>CSV</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => requestDeleteInquiry(inq)}
+                                    aria-label={`Delete enquiry for ${inq.studentName}`}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
-                  ))}
+
+                    {/* Mobile Cards */}
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {pagedInquiries.map((inq) => (
+                        <div key={inq.id} className="p-4 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h4 className="font-semibold text-sm text-slate-900 truncate">
+                                {inq.studentName}
+                              </h4>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {inq.applyingForClass} · {inq.preferredLanguage} ·{' '}
+                                {inq.boardingType || 'Day Scholar'}
+                              </p>
+                            </div>
+                            <StatusLabel
+                              tone={
+                                inq.status === 'new'
+                                  ? 'warning'
+                                  : inq.status === 'enrolled'
+                                  ? 'published'
+                                  : 'info'
+                              }
+                              label={inq.status.charAt(0).toUpperCase() + inq.status.slice(1)}
+                            />
+                          </div>
+
+                          <div className="text-xs text-slate-600 space-y-1">
+                            <p>
+                              Parent: <span className="font-medium text-slate-900">{inq.parentName}</span>
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <a
+                                href={`tel:${inq.phone}`}
+                                className="inline-flex items-center gap-1 text-[#0B1E3B] font-semibold tabular-nums"
+                              >
+                                <Phone className="w-3.5 h-3.5 text-[#C99A3B]" />
+                                <span>{inq.phone}</span>
+                              </a>
+                              {inq.email && <span className="text-slate-500 truncate">{inq.email}</span>}
+                            </div>
+                            {inq.message && (
+                              <p className="text-xs text-slate-500 italic">&ldquo;{inq.message}&rdquo;</p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-1">
+                            <select
+                              value={inq.status}
+                              onChange={(e) =>
+                                handleUpdateInquiryStatus(
+                                  inq.id,
+                                  e.target.value as AdmissionInquiryItem['status']
+                                )
+                              }
+                              className="flex-1 px-3 py-2 min-h-[40px] text-xs font-semibold border border-slate-300 rounded-lg bg-white"
+                            >
+                              <option value="new">New</option>
+                              <option value="contacted">Contacted</option>
+                              <option value="enrolled">Enrolled</option>
+                              <option value="archived">Archived</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadSingleInquiry(inq)}
+                              className="px-3 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>CSV</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestDeleteInquiry(inq)}
+                              aria-label={`Delete enquiry for ${inq.studentName}`}
+                              className="px-3 py-2 min-h-[40px] rounded-lg border border-red-200 bg-red-50 text-red-700 inline-flex items-center justify-center"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                <PaginationBar
+                  page={safeInquiryPage}
+                  pageSize={PAGE_SIZE}
+                  totalItems={filteredInquiries.length}
+                  onPageChange={setInquiryPage}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* MODULES 8–12: PROSPECTUS, RESULTS PORTAL, BUTTONS, SETTINGS    */}
+          {/* ============================================================== */}
+          {activeTab === 'publicInfo' && (
+            <AdminPublicInfoSection
+              settingsForm={settingsForm}
+              setSettingsForm={setSettingsForm}
+              onSaveSettings={handleSaveSettings}
+              savingSettings={savingSettings}
+            />
+          )}
+
+          {activeTab === 'resultPortal' && (
+            <AdminResultPortalSection
+              settingsForm={settingsForm}
+              setSettingsForm={setSettingsForm}
+              onSaveSettings={handleSaveSettings}
+              savingSettings={savingSettings}
+            />
+          )}
+
+          {activeTab === 'customButtons' && (
+            <AdminCustomButtonsSection
+              settingsForm={settingsForm}
+              setSettingsForm={setSettingsForm}
+              onSaveSettings={handleSaveSettings}
+              savingSettings={savingSettings}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <AdminGeneralSettingsSection
+              settingsForm={settingsForm}
+              setSettingsForm={setSettingsForm}
+              onSaveSettings={handleSaveSettings}
+              savingSettings={savingSettings}
+              isSuperAdmin={isSuperAdmin}
+              isSeeding={isSeeding}
+              onSeedDatabase={handleSeedDatabase}
+            />
+          )}
+
+          {activeTab === 'users' && (
+            <AdminUsersSection
+              isSuperAdmin={isSuperAdmin}
+              managedStaffList={managedStaffList}
+              onOpenAddStaff={openAddStaffModal}
+              onEditStaff={openEditStaffModal}
+              onToggleStaffActive={handleToggleStaffActive}
+              onRequestDeleteStaff={requestDeleteStaff}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* ================================================================== */}
+      {/* MODAL 1: ADD / EDIT NOTICE                                         */}
+      {/* ================================================================== */}
+      <AdminModal
+        open={noticeModalOpen}
+        title={editingNoticeId ? 'Edit Official Notice' : 'Publish New Notice'}
+        subtitle="Published notices appear live on the public Notice Board and notification bell."
+        onClose={() => setNoticeModalOpen(false)}
+      >
+        <form onSubmit={handleSaveNotice} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Notice Headline *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={160}
+              value={noticeTitle}
+              onChange={(e) => setNoticeTitle(e.target.value)}
+              placeholder="e.g. Admissions Schedule for Academic Session 2027-28"
+              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
+              <select
+                value={noticeCategory}
+                onChange={(e) => setNoticeCategory(e.target.value as NoticeItem['category'])}
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="Admissions">Admissions</option>
+                <option value="Academic">Academic</option>
+                <option value="Examinations">Examinations</option>
+                <option value="Events">Events</option>
+                <option value="General">General</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Date Display Label
+              </label>
+              <input
+                type="text"
+                maxLength={40}
+                value={noticeDateLabel}
+                onChange={(e) => setNoticeDateLabel(e.target.value)}
+                placeholder="e.g. October 2026"
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Notice Details *
+            </label>
+            <textarea
+              required
+              rows={5}
+              maxLength={2000}
+              value={noticeContent}
+              onChange={(e) => setNoticeContent(e.target.value)}
+              placeholder="Enter complete notice announcement details..."
+              className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={noticeImportant}
+              onChange={(e) => setNoticeImportant(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300"
+            />
+            <span>Mark as Priority / Urgent Notice</span>
+          </label>
+
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setNoticeModalOpen(false)}
+              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingNotice}
+              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {savingNotice
+                ? 'Saving...'
+                : editingNoticeId
+                ? 'Save Notice Changes'
+                : 'Publish Notice'}
+            </button>
+          </div>
+        </form>
+      </AdminModal>
+
+      {/* ================================================================== */}
+      {/* MODAL 2: ADD / EDIT PDF DOWNLOAD                                   */}
+      {/* ================================================================== */}
+      <AdminModal
+        open={downloadModalOpen}
+        title={editingDownloadId ? 'Edit PDF Document' : 'Add Downloadable PDF'}
+        subtitle="Upload a PDF from your device or paste a verified document URL."
+        onClose={() => setDownloadModalOpen(false)}
+      >
+        <form onSubmit={handleSaveDownload} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Document Title *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={160}
+              value={downloadTitle}
+              onChange={(e) => setDownloadTitle(e.target.value)}
+              placeholder="e.g. Class 1-10 Syllabus Guide (2027-28)"
+              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
+              <select
+                value={downloadCategory}
+                onChange={(e) =>
+                  setDownloadCategory(e.target.value as DownloadDocItem['category'])
+                }
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="Forms">Admission Forms</option>
+                <option value="Syllabus">Curriculum / Syllabus</option>
+                <option value="Calendar">Academic Calendar</option>
+                <option value="Hostel">Hostel Rules</option>
+                <option value="General">General Information</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                File Size Label
+              </label>
+              <input
+                type="text"
+                maxLength={40}
+                value={downloadSize}
+                onChange={(e) => setDownloadSize(e.target.value)}
+                placeholder="e.g. PDF · 450 KB"
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
+            <label className="block text-xs font-semibold text-[#0B1E3B]">
+              Option A: Upload PDF from Device
+            </label>
+            <input
+              type="file"
+              accept=".pdf,application/pdf"
+              onChange={handlePdfFileUpload}
+              className="block w-full text-xs text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#0B1E3B] file:text-white hover:file:bg-[#14305C] cursor-pointer"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Option B: Document Web Link / URL
+            </label>
+            <input
+              type="text"
+              value={downloadUrl.startsWith('data:') ? 'Local PDF loaded from device' : downloadUrl}
+              onChange={(e) => setDownloadUrl(e.target.value)}
+              placeholder="https://... or leave as is if PDF uploaded above"
+              className="w-full px-3.5 py-2 min-h-[40px] text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={downloadActive}
+                onChange={(e) => setDownloadActive(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span>Publish immediately (uncheck for Draft)</span>
+            </label>
+
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <span>Order:</span>
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={downloadSortOrder}
+                onChange={(e) => setDownloadSortOrder(Number(e.target.value) || 1)}
+                className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
+              />
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setDownloadModalOpen(false)}
+              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingDownload}
+              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {savingDownload
+                ? 'Saving...'
+                : editingDownloadId
+                ? 'Update Document'
+                : 'Save PDF Document'}
+            </button>
+          </div>
+        </form>
+      </AdminModal>
+
+      {/* ================================================================== */}
+      {/* MODAL 3: ADD / EDIT LEARNING RESOURCE                              */}
+      {/* ================================================================== */}
+      <AdminModal
+        open={resourceModalOpen}
+        title={editingResourceId ? 'Edit Learning Resource' : 'Add Learning Resource'}
+        subtitle="Publish verified NCERT textbooks, CBSE syllabi, or study worksheets."
+        onClose={() => setResourceModalOpen(false)}
+        maxWidthClass="max-w-2xl"
+      >
+        <form onSubmit={handleSaveResource} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Resource / Textbook Title *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={200}
+              value={resTitle}
+              onChange={(e) => setResTitle(e.target.value)}
+              placeholder="e.g. Class 6 Curiosity (NCERT Science)"
+              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Class Level *
+              </label>
+              <select
+                value={resClassLevel}
+                onChange={(e) => setResClassLevel(e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="All Classes">All Classes</option>
+                <option value="Pre-Primary">Pre-Primary</option>
+                {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((cls) => (
+                  <option key={cls} value={cls}>
+                    {cls}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Subject *</label>
+              <select
+                value={resSubject}
+                onChange={(e) => setResSubject(e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="Mathematics">Mathematics</option>
+                <option value="Science">Science</option>
+                <option value="English">English</option>
+                <option value="Hindi">Hindi</option>
+                <option value="Social Science">Social Science</option>
+                <option value="EVS">EVS</option>
+                <option value="Sanskrit">Sanskrit</option>
+                <option value="AI & STEM">AI &amp; STEM</option>
+                <option value="General">General</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
+              <select
+                value={resCategory}
+                onChange={(e) =>
+                  setResCategory(e.target.value as LearningResourceItem['category'])
+                }
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="NCERT Textbooks">NCERT Textbooks</option>
+                <option value="Worksheets & Practice">Worksheets &amp; Practice</option>
+                <option value="CBSE Syllabus">CBSE Syllabus</option>
+                <option value="Sample Papers">Sample Papers</option>
+                <option value="Digital Interactive">Digital Interactive</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Official Source Name
+              </label>
+              <input
+                type="text"
+                maxLength={100}
+                value={resOfficialSource}
+                onChange={(e) => setResOfficialSource(e.target.value)}
+                placeholder="e.g. NCERT Portal, DIKSHA"
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Resource URL *
+            </label>
+            <input
+              type="url"
+              required
+              value={resUrl}
+              onChange={(e) => setResUrl(e.target.value)}
+              placeholder="https://ncert.nic.in/textbook.php"
+              className="w-full px-3.5 py-2 min-h-[40px] text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+            <div className="flex items-center gap-1.5 flex-wrap mt-2">
+              <span className="text-[11px] text-slate-500 font-medium">Quick Fill:</span>
+              {[
+                { label: 'NCERT Portal', url: 'https://ncert.nic.in/textbook.php' },
+                { label: 'DIKSHA', url: 'https://diksha.gov.in/' },
+                { label: 'CBSE Academic', url: 'https://cbseacademic.nic.in/' },
+                { label: 'ePathshala', url: 'https://epathshala.nic.in/' },
+              ].map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  onClick={() => {
+                    setResUrl(s.url);
+                    setResOfficialSource(s.label);
+                  }}
+                  className="text-[11px] px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium cursor-pointer"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Brief Description
+            </label>
+            <textarea
+              rows={3}
+              maxLength={1000}
+              value={resDescription}
+              onChange={(e) => setResDescription(e.target.value)}
+              placeholder="Summary of study guide or chapter coverage..."
+              className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={resActive}
+                onChange={(e) => setResActive(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span>Publish to Study Hub (uncheck for Draft)</span>
+            </label>
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <span>Order:</span>
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={resSortOrder}
+                onChange={(e) => setResSortOrder(Number(e.target.value) || 1)}
+                className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
+              />
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setResourceModalOpen(false)}
+              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingResource}
+              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {savingResource
+                ? 'Saving...'
+                : editingResourceId
+                ? 'Update Resource'
+                : 'Save Resource'}
+            </button>
+          </div>
+        </form>
+      </AdminModal>
+
+      {/* ================================================================== */}
+      {/* MODAL 4: ADD / EDIT CAMPUS GALLERY ITEM                            */}
+      {/* ================================================================== */}
+      <AdminModal
+        open={galleryModalOpen}
+        title={editingGalleryId ? 'Edit Gallery Photo / Album' : 'Add Campus Photo or Album'}
+        subtitle="Add a single campus photo or a multi-slide event carousel."
+        onClose={() => setGalleryModalOpen(false)}
+        maxWidthClass="max-w-2xl"
+      >
+        <form onSubmit={handleSaveGallery} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Photo / Event Title *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={160}
+              value={galleryTitle}
+              onChange={(e) => setGalleryTitle(e.target.value)}
+              placeholder="e.g. AI Robotics & STEM Studio Exhibition"
+              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
+              <select
+                value={galleryCategory}
+                onChange={(e) => setGalleryCategory(e.target.value as GalleryItem['category'])}
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="Events">Events</option>
+                <option value="Facilities">Facilities</option>
+                <option value="Campus Life">Campus Life</option>
+                <option value="Sports">Sports</option>
+                <option value="Academic">Academic</option>
+                <option value="Celebrations">Celebrations</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Date / Session Label
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={galleryDateLabel}
+                onChange={(e) => setGalleryDateLabel(e.target.value)}
+                placeholder="e.g. October 2026"
+                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          {/* Display Mode Switch */}
+          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setGalleryType('single')}
+              className={`py-2 px-3 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                galleryType === 'single'
+                  ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                  : 'text-slate-600 hover:text-[#0B1E3B]'
+              }`}
+            >
+              <ImageIcon className="w-3.5 h-3.5 text-[#C99A3B]" />
+              <span>Single Photo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setGalleryType('group');
+                if (galleryImageUrls.length < 2) {
+                  setGalleryImageUrls([galleryImageUrl || '', '', '']);
+                }
+              }}
+              className={`py-2 px-3 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                galleryType === 'group'
+                  ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                  : 'text-slate-600 hover:text-[#0B1E3B]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 text-[#C99A3B]" />
+              <span>Multi-Slide Album</span>
+            </button>
+          </div>
+
+          {galleryType === 'single' ? (
+            <div className="space-y-2.5 p-3.5 bg-slate-50 rounded-lg border border-slate-200">
+              <label className="block text-xs font-semibold text-[#0B1E3B]">
+                Direct Image URL *
+              </label>
+              <input
+                type="url"
+                required
+                value={galleryImageUrl}
+                onChange={(e) => setGalleryImageUrl(e.target.value)}
+                placeholder="https://i.ibb.co/..."
+                className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+              />
+              {galleryImageUrl && (
+                <div className="rounded-lg overflow-hidden border border-slate-200 bg-slate-100 h-36">
+                  <img
+                    src={galleryImageUrl}
+                    alt="Preview"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = SCHOOL_ASSETS.aiLab;
+                    }}
+                  />
                 </div>
               )}
             </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* TAB 5: RESULT PORTAL SETTINGS */}
-          {/* ============================================================== */}
-          {activeTab === 'resultPortal' && (
-            <div className="max-w-2xl bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 font-serif">
-                  Examination Results External Portal Integration
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Hold or enable student results portal. When active, an &ldquo;Exam Results ↗&rdquo; button is displayed on the public header and footer pointing directly to your external portal URL.
-                </p>
+          ) : (
+            <div className="space-y-3 p-3.5 bg-slate-50 rounded-lg border border-slate-200">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#0B1E3B]">Album Slides (Up to 20)</span>
+                <button
+                  type="button"
+                  onClick={() => setGalleryImageUrls([...galleryImageUrls, ''])}
+                  className="text-xs font-semibold text-[#0B1E3B] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Slide</span>
+                </button>
+              </div>
+              <div className="space-y-2">
+                {galleryImageUrls.map((url, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <span className="w-12 text-[11px] font-mono text-slate-500 shrink-0">
+                      #{idx + 1}
+                    </span>
+                    <input
+                      type="url"
+                      value={url}
+                      onChange={(e) => {
+                        const copy = [...galleryImageUrls];
+                        copy[idx] = e.target.value;
+                        setGalleryImageUrls(copy);
+                      }}
+                      placeholder={`https://... (Slide ${idx + 1})`}
+                      className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                    />
+                    {galleryImageUrls.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGalleryImageUrls(galleryImageUrls.filter((_, i) => i !== idx))
+                        }
+                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                        aria-label={`Remove slide ${idx + 1}`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
 
-              <form onSubmit={handleSaveSettings} className="space-y-4">
-                <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.showResultsPortal}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, showResultsPortal: e.target.checked })}
-                    className="rounded border-slate-300"
-                  />
-                  <span>Show Results Portal on Public Website</span>
+              <div className="pt-2 border-t border-slate-200">
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Bulk Paste Image URLs (one per line)
                 </label>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Results Portal Website URL
-                  </label>
-                  <input
-                    type="url"
-                    maxLength={300}
-                    value={settingsForm.resultsPortalUrl || ''}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, resultsPortalUrl: e.target.value })}
-                    placeholder="https://results.crownbridge.edu.in"
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 bg-[#081836] hover:bg-[#122e5e] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
-                >
-                  Save Results Portal Settings
-                </button>
-              </form>
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* TAB 6: CUSTOM DYNAMIC BUTTONS */}
-          {/* ============================================================== */}
-          {activeTab === 'customButtons' && (
-            <div className="max-w-2xl bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 font-serif">
-                  Custom Dynamic Home & Navigation Buttons
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Add custom buttons with custom URLs to the homepage hero and top navigation.
-                </p>
-              </div>
-
-              <form onSubmit={handleSaveSettings} className="space-y-6">
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-800">
-                    Custom Top Navigation Button
-                  </h4>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Button Title</label>
-                      <input
-                        type="text"
-                        maxLength={60}
-                        value={settingsForm.customNavButtonName || ''}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, customNavButtonName: e.target.value })}
-                        placeholder="e.g. Student Portal"
-                        className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Target Link / URL</label>
-                      <input
-                        type="text"
-                        maxLength={300}
-                        value={settingsForm.customNavButtonUrl || ''}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, customNavButtonUrl: e.target.value })}
-                        placeholder="https://..."
-                        className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                  </div>
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settingsForm.customNavButtonActive}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, customNavButtonActive: e.target.checked })}
-                    />
-                    <span>Show in Header Navigation</span>
-                  </label>
-                </div>
-
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-800">
-                    Custom Home Hero Action Button
-                  </h4>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Button Title</label>
-                      <input
-                        type="text"
-                        maxLength={60}
-                        value={settingsForm.customHeroButtonName || ''}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, customHeroButtonName: e.target.value })}
-                        placeholder="e.g. Download Prospectus"
-                        className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Target Link / URL</label>
-                      <input
-                        type="text"
-                        maxLength={300}
-                        value={settingsForm.customHeroButtonUrl || ''}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, customHeroButtonUrl: e.target.value })}
-                        placeholder="https://..."
-                        className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                  </div>
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settingsForm.customHeroButtonActive}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, customHeroButtonActive: e.target.checked })}
-                    />
-                    <span>Show in Homepage Hero Section</span>
-                  </label>
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 bg-[#081836] hover:bg-[#122e5e] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
-                >
-                  Save Custom Buttons Configuration
-                </button>
-              </form>
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* TAB 7: SITE INFORMATION */}
-          {/* ============================================================== */}
-          {activeTab === 'settings' && (
-            <div className="max-w-2xl bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 font-serif">
-                  General School Information
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Update primary phone, email, address, and session tagline.
-                </p>
-              </div>
-
-              <form onSubmit={handleSaveSettings} className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Academic Session</label>
-                    <input
-                      type="text"
-                      maxLength={40}
-                      value={settingsForm.academicSession}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, academicSession: e.target.value })}
-                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Hero Badge</label>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      value={settingsForm.heroBadge}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, heroBadge: e.target.value })}
-                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tagline</label>
-                  <input
-                    type="text"
-                    maxLength={160}
-                    value={settingsForm.tagline}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, tagline: e.target.value })}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Phone</label>
-                    <input
-                      type="text"
-                      maxLength={40}
-                      value={settingsForm.contactPhone}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, contactPhone: e.target.value })}
-                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Email</label>
-                    <input
-                      type="email"
-                      maxLength={100}
-                      value={settingsForm.contactEmail}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, contactEmail: e.target.value })}
-                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Campus Location</label>
+                <div className="flex gap-2">
                   <textarea
                     rows={2}
-                    maxLength={250}
-                    value={settingsForm.locationAddress}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, locationAddress: e.target.value })}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+                    value={galleryBulkUrls}
+                    onChange={(e) => setGalleryBulkUrls(e.target.value)}
+                    placeholder="https://...\nhttps://..."
+                    className="flex-1 p-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
                   />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 bg-[#081836] hover:bg-[#122e5e] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-colors cursor-pointer shadow-xs"
-                >
-                  Save General Settings
-                </button>
-              </form>
-
-              {/* Super Admin Database Sync Option */}
-              {isSuperAdmin && (
-                <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <Database className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Developer Database Sync</span>
-                    </h4>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Restore and sync verified default notices and download catalogs to Firestore cloud.
-                    </p>
-                  </div>
                   <button
                     type="button"
-                    onClick={handleSeedDatabase}
-                    disabled={isSeeding}
-                    className="px-3.5 py-2 text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                    onClick={() => {
+                      const lines = galleryBulkUrls
+                        .split('\n')
+                        .map((l) => l.trim())
+                        .filter(Boolean);
+                      if (lines.length > 0) {
+                        setGalleryImageUrls(lines);
+                        setPreviewSlideIdx(0);
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-[#0B1E3B] text-white text-xs font-semibold rounded-lg shrink-0 cursor-pointer"
                   >
-                    <Database className="w-3.5 h-3.5" />
-                    <span>{isSeeding ? 'Syncing...' : 'Sync Defaults'}</span>
+                    Apply
+                  </button>
+                </div>
+              </div>
+
+              {galleryImageUrls.filter((u) => u.trim()).length > 0 && (
+                <div className="relative rounded-lg overflow-hidden h-36 bg-slate-900">
+                  <img
+                    src={
+                      galleryImageUrls.filter((u) => u.trim())[
+                        previewSlideIdx % galleryImageUrls.filter((u) => u.trim()).length
+                      ]
+                    }
+                    alt="Slide preview"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = SCHOOL_ASSETS.aiLab;
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const valid = galleryImageUrls.filter((u) => u.trim());
+                      setPreviewSlideIdx((prev) => (prev > 0 ? prev - 1 : valid.length - 1));
+                    }}
+                    aria-label="Previous slide"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const valid = galleryImageUrls.filter((u) => u.trim());
+                      setPreviewSlideIdx((prev) => (prev + 1) % valid.length);
+                    }}
+                    aria-label="Next slide"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {/* ============================================================== */}
-          {/* TAB 8: USER MANAGEMENT (SUPER ADMIN / DEVELOPER EXCLUSIVE) */}
-          {/* ============================================================== */}
-          {activeTab === 'users' && (
-            <div className="space-y-6">
-              {!isSuperAdmin ? (
-                <div className="max-w-2xl bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4 shadow-xs">
-                  <Lock className="w-12 h-12 text-amber-600 mx-auto" />
-                  <h3 className="text-lg font-serif font-bold text-slate-900">
-                    Administrator Account Creation Restricted
-                  </h3>
-                  <p className="text-xs text-slate-600 leading-relaxed max-w-md mx-auto">
-                    Only the <strong>Main Administrator / Website Developer</strong> has security permission to create additional administrator user accounts or modify access roles.
-                  </p>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500 max-w-sm mx-auto">
-                    Current Role: <strong>College Administration (Content Access Only)</strong>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                  {/* Create / Edit Staff Account Form (Super Admin only) */}
-                  <form
-                    onSubmit={handleCreateCollegeAdmin}
-                    className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs"
-                  >
-                    <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <UserPlus className="w-4 h-4 text-amber-600" />
-                        <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                          {editingStaffUid ? 'Edit Staff Credentials' : 'Create College Staff Login'}
-                        </h3>
-                      </div>
-                      {editingStaffUid && (
-                        <button
-                          type="button"
-                          onClick={resetStaffForm}
-                          className="text-xs font-semibold text-amber-700 hover:underline cursor-pointer"
-                        >
-                          Cancel Edit
-                        </button>
-                      )}
-                    </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Caption</label>
+            <textarea
+              rows={2}
+              maxLength={300}
+              value={galleryDescription}
+              onChange={(e) => setGalleryDescription(e.target.value)}
+              placeholder="Short caption for parents and visitors..."
+              className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
 
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      {editingStaffUid
-                        ? 'Update the Staff Name, User ID, Password, or login status for this school staff member.'
-                        : 'Register a staff account using a User ID (e.g. digambar_singh) or Email so school staff can manage notices, PDFs, gallery photos, and inquiries.'}
-                    </p>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Staff Full Name / Department *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={newUserName}
-                        onChange={(e) => setNewUserName(e.target.value)}
-                        placeholder="e.g. Digambar Singh (School Administration)"
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Staff User ID or Email *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={newUserEmail}
-                        onChange={(e) => setNewUserEmail(e.target.value)}
-                        placeholder="e.g. digambar_singh or office@crownbridge.edu.in"
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none font-mono"
-                      />
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        Staff can log in using this exact User ID on the College Administration tab.
-                      </p>
-                    </div>
-
-                    <div className="p-3 bg-blue-50 rounded-xl border border-blue-200 text-[11px] text-blue-900 leading-relaxed space-y-1">
-                      <div className="flex items-center gap-1.5 font-bold text-blue-950">
-                        <Lock className="w-3.5 h-3.5 text-blue-700" />
-                        <span>Firebase Authentication Managed</span>
-                      </div>
-                      <p>
-                        Passcodes are not stored in the database. Staff accounts authenticate through Firebase Authentication using their registered email and verified credentials.
-                      </p>
-                    </div>
-
-                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pt-1">
-                      <input
-                        type="checkbox"
-                        checked={newUserActive}
-                        onChange={(e) => setNewUserActive(e.target.checked)}
-                        className="rounded border-slate-300"
-                      />
-                      <span>Account Active (Allow Staff Sign-In)</span>
-                    </label>
-
-                    <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
-                      Staff accounts receive <strong>College Administration</strong> permissions. They cannot create other user accounts or alter security settings.
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={userCreating}
-                      className="w-full py-2.5 px-4 bg-[#081836] hover:bg-[#122e5e] text-white text-xs font-semibold uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
-                    >
-                      {editingStaffUid ? <Check className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
-                      <span>
-                        {userCreating
-                          ? 'Saving Staff Account...'
-                          : editingStaffUid
-                          ? 'Save Updated Staff Account'
-                          : 'Create College Admin Login'}
-                      </span>
-                    </button>
-                  </form>
-
-                  {/* Registered Administrators & School Staff Directory */}
-                  <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 shadow-xs">
-                    <div className="p-5 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Users className="w-4 h-4 text-slate-700" />
-                        <h3 className="text-base font-bold text-slate-900 font-serif">
-                          Registered Administrators ({managedStaffList.length + 1})
-                        </h3>
-                      </div>
-                      <span className="text-xs text-emerald-700 font-bold">Secure Access</span>
-                    </div>
-
-                    {/* Locked Developer Master Account Row (Personal Email Hidden & Locked) */}
-                    <div className="p-5 flex items-center justify-between gap-4 bg-amber-50/40">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm text-slate-900">Main Administrator</span>
-                          <span className="text-[10px] font-black uppercase tracking-wider bg-amber-500 text-slate-950 px-2 py-0.5 rounded">
-                            Master Developer
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          Full system control, user management &amp; security configuration
-                        </p>
-                      </div>
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
-                        <Lock className="w-3 h-3 text-amber-600" />
-                        <span>Primary Owner</span>
-                      </span>
-                    </div>
-
-                    {/* Managed School Staff Accounts */}
-                    {managedStaffList.length === 0 ? (
-                      <div className="p-8 text-center text-xs text-slate-500">
-                        No school staff accounts registered yet. Create one using the form on the left.
-                      </div>
-                    ) : (
-                      managedStaffList.map((adm) => {
-                        const displayUserId = adm.userId || adm.email.split('@')[0];
-                        const isEnabled = adm.isActive !== false;
-
-                        return (
-                          <div
-                            key={adm.uid}
-                            className={`p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
-                              isEnabled ? 'hover:bg-slate-50/60' : 'bg-slate-50/80 opacity-80'
-                            }`}
-                          >
-                            <div className="space-y-2 min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-bold text-sm text-slate-900">{adm.name}</span>
-                                <span className="text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800 px-2 py-0.5 rounded">
-                                  College Staff
-                                </span>
-                                <span
-                                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-                                    isEnabled
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-red-100 text-red-800'
-                                  }`}
-                                >
-                                  {isEnabled ? 'Active' : 'Disabled'}
-                                </span>
-                              </div>
-
-                              {/* Staff Login Credentials Box (Protected) */}
-                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-slate-500">Staff User ID:</span>
-                                  <code className="font-mono font-bold text-slate-900 bg-white px-1.5 py-0.5 rounded border border-slate-200 select-all">
-                                    {displayUserId}
-                                  </code>
-                                </div>
-
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-slate-500">Authentication:</span>
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
-                                    <Key className="w-3 h-3 text-emerald-600" />
-                                    <span>Firebase Auth Managed</span>
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Management Controls */}
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleEditStaffSelect(adm)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors cursor-pointer"
-                                title="Edit Staff Profile"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                                <span>Edit Profile</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleToggleStaffActive(adm)}
-                                className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                                  isEnabled
-                                    ? 'text-amber-800 bg-amber-50 hover:bg-amber-100 border-amber-200'
-                                    : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
-                                }`}
-                              >
-                                {isEnabled ? 'Disable' : 'Enable'}
-                              </button>
-
-                              {deletingStaffUid === adm.uid ? (
-                                <div className="flex items-center gap-1 bg-red-50 px-2 py-1 rounded-lg border border-red-200">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteAdminAccount(adm.uid)}
-                                    className="px-2 py-0.5 bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold rounded cursor-pointer"
-                                  >
-                                    Confirm
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setDeletingStaffUid(null)}
-                                    className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-semibold rounded cursor-pointer"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setDeletingStaffUid(adm.uid)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors cursor-pointer"
-                                  title="Delete Staff Account"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Delete</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={galleryActive}
+                onChange={(e) => setGalleryActive(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span>Publish to Campus Gallery</span>
+            </label>
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <span>Order:</span>
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={gallerySortOrder}
+                onChange={(e) => setGallerySortOrder(Number(e.target.value) || 1)}
+                className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
+              />
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setGalleryModalOpen(false)}
+              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingGallery}
+              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {savingGallery
+                ? 'Saving...'
+                : editingGalleryId
+                ? 'Update Gallery Item'
+                : 'Publish Gallery Item'}
+            </button>
+          </div>
+        </form>
+      </AdminModal>
+
+      {/* ================================================================== */}
+      {/* MODAL 5: ADD / EDIT STAFF ADMINISTRATOR                            */}
+      {/* ================================================================== */}
+      <AdminModal
+        open={staffModalOpen}
+        title={editingStaffUid ? 'Edit Staff Administrator' : 'Add Staff Administrator'}
+        subtitle="Creates a College Administration role profile in Firestore for Firebase Auth sign-in."
+        onClose={() => setStaffModalOpen(false)}
+      >
+        <form onSubmit={handleCreateCollegeAdmin} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Staff Full Name / Department *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={100}
+              value={newUserName}
+              onChange={(e) => setNewUserName(e.target.value)}
+              placeholder="e.g. Digambar Singh (School Administration)"
+              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Staff User ID or Email *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={120}
+              value={newUserEmail}
+              onChange={(e) => setNewUserEmail(e.target.value)}
+              placeholder="e.g. digambar_singh or office@crownbridge.edu.in"
+              className="w-full px-3.5 py-2 min-h-[40px] text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
+            />
+          </div>
+
+          <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
+            <Lock className="w-4 h-4 text-[#C99A3B] shrink-0 mt-0.5" />
+            <span>
+              Passwords are never stored in Firestore. Ensure the staff member&apos;s email account is registered in Firebase Authentication.
+            </span>
+          </div>
+
+          <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newUserActive}
+              onChange={(e) => setNewUserActive(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300"
+            />
+            <span>Account active (allow staff dashboard access)</span>
+          </label>
+
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setStaffModalOpen(false)}
+              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={userCreating}
+              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Check className="w-3.5 h-3.5 text-[#D8B25E]" />
+              <span>
+                {userCreating
+                  ? 'Saving...'
+                  : editingStaffUid
+                  ? 'Save Changes'
+                  : 'Create Staff Account'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </AdminModal>
+
+      {/* ================================================================== */}
+      {/* GLOBAL CONFIRMATION DIALOG FOR DESTRUCTIVE ACTIONS                 */}
+      {/* ================================================================== */}
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title={pendingDelete?.title || 'Confirm Delete'}
+        description={pendingDelete?.description || 'This action cannot be undone.'}
+        confirmLabel={pendingDelete?.confirmLabel || 'Delete Permanently'}
+        busy={deleteBusy}
+        onConfirm={executeConfirmedDelete}
+        onCancel={() => !deleteBusy && setPendingDelete(null)}
+      />
     </div>
   );
 }

@@ -75,6 +75,38 @@
   background-color: #FFFFFF !important;
 }
 
+/* Isolate the Admin CMS Navy/White/Gold palette from public-site theme overrides */
+html[data-theme="dark"] .cb-admin-shell {
+  background-color: #F4F6FA !important;
+  color: #0F172A !important;
+  color-scheme: light;
+}
+
+html[data-theme="dark"] .cb-admin-shell .bg-white {
+  background-color: #FFFFFF !important;
+}
+
+html[data-theme="dark"] .cb-admin-shell .hover\:bg-white:hover {
+  background-color: #FFFFFF !important;
+}
+
+html[data-theme="dark"] .cb-admin-shell .focus\:bg-white:focus {
+  background-color: #FFFFFF !important;
+}
+
+html[data-theme="dark"] .cb-admin-shell input::placeholder,
+html[data-theme="dark"] .cb-admin-shell textarea::placeholder {
+  color: #94A3B8 !important;
+}
+
+html[data-theme="dark"] .cb-admin-shell button:focus-visible,
+html[data-theme="dark"] .cb-admin-shell a:focus-visible,
+html[data-theme="dark"] .cb-admin-shell input:focus-visible,
+html[data-theme="dark"] .cb-admin-shell select:focus-visible,
+html[data-theme="dark"] .cb-admin-shell textarea:focus-visible {
+  outline-color: #0B1E3B;
+}
+
 /* ==========================================================================
    THEME 2: PURE WHITE & CHARCOAL (Clean Monochrome Light Theme)
    ========================================================================== */
