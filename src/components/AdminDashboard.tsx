@@ -53,6 +53,9 @@ import {
   PanelLeftOpen,
   Phone,
   ShieldCheck,
+  Home,
+  ArrowLeft,
+  ArrowUp,
 } from 'lucide-react';
 import {
   db,
@@ -171,6 +174,7 @@ export default function AdminDashboard({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [showBackToTop, setShowBackToTop] = useState(false);
 
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error';
@@ -215,6 +219,16 @@ export default function AdminDashboard({
       window.removeEventListener('keydown', onKey);
     };
   }, [mobileDrawerOpen]);
+
+  // Track scroll position for floating Back to Top button
+  useEffect(() => {
+    const onScroll = () => {
+      setShowBackToTop(window.scrollY > 220);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const currentUser = user;
   const currentIsAdmin = Boolean(user && isAdmin);
@@ -717,34 +731,112 @@ export default function AdminDashboard({
     }
     setIsSeeding(true);
     try {
+      const allowedNoticeKeys = new Set([
+        'title',
+        'category',
+        'content',
+        'dateLabel',
+        'isImportant',
+        'authorUid',
+        'createdAt',
+        'updatedAt',
+      ]);
+
       for (const notice of DEFAULT_NOTICES) {
-        await setDoc(doc(db, 'notices', notice.id), {
+        const noticeRef = doc(db, 'notices', notice.id);
+        const existingSnap = await getDoc(noticeRef);
+        const noticeFields = {
           title: notice.title.slice(0, 160),
           category: notice.category,
           content: notice.content.slice(0, 2000),
           dateLabel: notice.dateLabel.slice(0, 40),
           isImportant: Boolean(notice.isImportant),
-          authorUid: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        };
+
+        if (existingSnap.exists()) {
+          const data = existingSnap.data();
+          const keysValid = Object.keys(data).every((k) => allowedNoticeKeys.has(k));
+          const hasRequiredMeta = Boolean(data.createdAt && data.authorUid);
+          if (keysValid && hasRequiredMeta) {
+            await updateDoc(noticeRef, {
+              ...noticeFields,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await deleteDoc(noticeRef);
+            await setDoc(noticeRef, {
+              ...noticeFields,
+              authorUid: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else {
+          await setDoc(noticeRef, {
+            ...noticeFields,
+            authorUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        onNoticeSaved?.({ ...notice, authorUid: user.uid });
       }
+
+      const allowedDownloadKeys = new Set([
+        'title',
+        'category',
+        'fileSize',
+        'fileUrl',
+        'isActive',
+        'sortOrder',
+        'authorUid',
+        'createdAt',
+        'updatedAt',
+      ]);
 
       for (const dl of DEFAULT_DOWNLOADS) {
-        await setDoc(doc(db, 'downloads', dl.id), {
+        const dlRef = doc(db, 'downloads', dl.id);
+        const existingSnap = await getDoc(dlRef);
+        const sortOrderNum = Math.min(1000, Math.max(0, Number(dl.sortOrder ?? dl.order) || 1));
+        const downloadFields = {
           title: dl.title.slice(0, 160),
           category: dl.category,
-          fileSize: dl.fileSize.slice(0, 40),
-          fileUrl: (dl.fileUrl || '').slice(0, 500),
+          fileSize: dl.fileSize.slice(0, 60),
+          fileUrl: (dl.fileUrl || '#').slice(0, 2000000),
           isActive: Boolean(dl.isActive),
-          sortOrder: Number(dl.sortOrder ?? dl.order) || 1,
-          authorUid: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+          sortOrder: sortOrderNum,
+        };
+
+        if (existingSnap.exists()) {
+          const data = existingSnap.data();
+          const keysValid = Object.keys(data).every((k) => allowedDownloadKeys.has(k));
+          const hasRequiredMeta = Boolean(data.createdAt && data.authorUid);
+          if (keysValid && hasRequiredMeta) {
+            await updateDoc(dlRef, {
+              ...downloadFields,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await deleteDoc(dlRef);
+            await setDoc(dlRef, {
+              ...downloadFields,
+              authorUid: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else {
+          await setDoc(dlRef, {
+            ...downloadFields,
+            authorUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        onDownloadSaved?.({ ...dl, sortOrder: sortOrderNum, authorUid: user.uid });
       }
 
-      await setDoc(doc(db, 'siteContent', 'settings'), {
+      const syncedSettings: SiteSettingsData = {
         schoolName: DEFAULT_SITE_SETTINGS.schoolName.slice(0, 120),
         tagline: DEFAULT_SITE_SETTINGS.tagline.slice(0, 160),
         heroBadge: DEFAULT_SITE_SETTINGS.heroBadge.slice(0, 120),
@@ -755,6 +847,7 @@ export default function AdminDashboard({
         contactEmail: DEFAULT_SITE_SETTINGS.contactEmail.slice(0, 100),
         hostelAvailable: Boolean(DEFAULT_SITE_SETTINGS.hostelAvailable),
         transportAvailable: Boolean(DEFAULT_SITE_SETTINGS.transportAvailable),
+        campusLifeActive: DEFAULT_SITE_SETTINGS.campusLifeActive !== false,
         showResultsPortal: Boolean(DEFAULT_SITE_SETTINGS.showResultsPortal),
         resultsPortalUrl: DEFAULT_SITE_SETTINGS.resultsPortalUrl.slice(0, 300),
         customNavButtonName: DEFAULT_SITE_SETTINGS.customNavButtonName.slice(0, 60),
@@ -768,13 +861,21 @@ export default function AdminDashboard({
         publicInfoActive: Boolean(DEFAULT_SITE_SETTINGS.publicInfoActive),
         publicInfoDescription: (DEFAULT_SITE_SETTINGS.publicInfoDescription || '').slice(0, 300),
         noticesInitialized: true,
+      };
+
+      await setDoc(doc(db, 'siteContent', 'settings'), {
+        ...syncedSettings,
         authorUid: user.uid,
         updatedAt: serverTimestamp(),
       });
+      setSettingsForm(syncedSettings);
+      onSettingsSaved?.(syncedSettings);
 
       showMessage('success', 'Official notices, downloads, and school settings synced to Firestore.');
-    } catch {
-      showMessage('error', 'Failed to sync default data. Please check permissions.');
+    } catch (error: unknown) {
+      console.error('Sync default data failed:', error);
+      const detail = error instanceof Error ? error.message : 'Please verify administrator sign-in.';
+      showMessage('error', `Failed to sync default data: ${detail}`);
     } finally {
       setIsSeeding(false);
     }
@@ -1235,6 +1336,21 @@ export default function AdminDashboard({
     if (!currentUser || !currentIsAdmin) return;
     setIsSeeding(true);
     try {
+      const allowedResourceKeys = new Set([
+        'title',
+        'classLevel',
+        'subject',
+        'category',
+        'description',
+        'resourceUrl',
+        'officialSource',
+        'isActive',
+        'sortOrder',
+        'authorUid',
+        'createdAt',
+        'updatedAt',
+      ]);
+
       for (const res of DEFAULT_LEARNING_RESOURCES) {
         const resourceRef = doc(db, 'learning_resources', res.id);
         const existingSnap = await getDoc(resourceRef);
@@ -1250,7 +1366,20 @@ export default function AdminDashboard({
           sortOrder: Math.min(1000, Math.max(0, Number(res.sortOrder) || 1)),
         };
         if (existingSnap.exists()) {
-          await updateDoc(resourceRef, { ...baseFields, updatedAt: serverTimestamp() });
+          const data = existingSnap.data();
+          const keysValid = Object.keys(data).every((k) => allowedResourceKeys.has(k));
+          const hasRequiredMeta = Boolean(data.createdAt && data.authorUid);
+          if (keysValid && hasRequiredMeta) {
+            await updateDoc(resourceRef, { ...baseFields, updatedAt: serverTimestamp() });
+          } else {
+            await deleteDoc(resourceRef);
+            await setDoc(resourceRef, {
+              ...baseFields,
+              authorUid: currentUser.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
         } else {
           await setDoc(resourceRef, {
             ...baseFields,
@@ -1262,8 +1391,10 @@ export default function AdminDashboard({
         onLearningResourceSaved?.(res);
       }
       showMessage('success', 'Verified NCERT & CBSE resources synced to Firestore.');
-    } catch {
-      showMessage('error', 'Failed to sync learning resources.');
+    } catch (error: unknown) {
+      console.error('Sync learning resources failed:', error);
+      const detail = error instanceof Error ? error.message : 'Please check permissions.';
+      showMessage('error', `Failed to sync learning resources: ${detail}`);
     } finally {
       setIsSeeding(false);
     }
@@ -2075,6 +2206,11 @@ export default function AdminDashboard({
     setMobileDrawerOpen(false);
     setNotifPopoverOpen(false);
     setProfileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const scrollToTop = () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Pagination slices
@@ -2335,8 +2471,13 @@ export default function AdminDashboard({
               <Menu className="w-5 h-5" />
             </button>
 
-            {/* Mobile Logo + Brand */}
-            <div className="flex lg:hidden items-center gap-2 min-w-0">
+            {/* Mobile Logo + Brand (tap to return to Dashboard Home & top) */}
+            <button
+              type="button"
+              onClick={() => handleSelectNav('overview')}
+              aria-label="Go to Admin Dashboard Home"
+              className="flex lg:hidden items-center gap-2 min-w-0 text-left cursor-pointer"
+            >
               <div className="cb-crest-badge w-8 h-8 rounded-lg p-0.5 border border-[#C99A3B]/50 shrink-0 flex items-center justify-center">
                 <img
                   src={SCHOOL_ASSETS.logo}
@@ -2346,9 +2487,9 @@ export default function AdminDashboard({
                 />
               </div>
               <span className="font-display font-bold text-sm text-[#0B1E3B] truncate">
-                Crownbridge Admin
+                Crownbridge
               </span>
-            </div>
+            </button>
 
             {/* Desktop Contextual Breadcrumb */}
             <div className="hidden lg:flex items-center gap-2 text-xs min-w-0">
@@ -2362,7 +2503,7 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          {/* Right: View Website + Notifications + Admin Profile Dropdown */}
+          {/* Right: View Website (Home) + Notifications + Admin Profile Dropdown */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
@@ -2371,6 +2512,7 @@ export default function AdminDashboard({
               title="Open public school website"
             >
               <Globe className="w-3.5 h-3.5 text-[#C99A3B]" />
+              <span className="sm:hidden">Home</span>
               <span className="hidden sm:inline">View Website</span>
             </button>
 
@@ -2559,6 +2701,23 @@ export default function AdminDashboard({
 
         {/* Workspace Main Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+          {/* Mobile Back to Dashboard Home Bar (shown on sub-modules) */}
+          {activeTab !== 'overview' && (
+            <div className="lg:hidden flex items-center justify-between gap-2 pb-1">
+              <button
+                type="button"
+                onClick={() => handleSelectNav('overview')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border border-slate-200 bg-white hover:border-[#0B1E3B] text-[#0B1E3B] text-xs font-semibold shadow-[0_1px_2px_rgba(11,30,59,0.04)] cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-[#C99A3B]" />
+                <span>Dashboard Home</span>
+              </button>
+              <span className="text-[11px] font-medium text-slate-400 truncate">
+                {activeMeta.group}
+              </span>
+            </div>
+          )}
+
           {/* Clean Page Title Row */}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
@@ -4553,6 +4712,35 @@ export default function AdminDashboard({
           </div>
         </form>
       </AdminModal>
+
+      {/* ================================================================== */}
+      {/* FLOATING BACK TO TOP & HOME CONTROLS (MOBILE + SCROLL)             */}
+      {/* ================================================================== */}
+      {showBackToTop && (
+        <div className="fixed bottom-5 right-4 sm:right-6 z-30 flex items-center gap-2">
+          {activeTab !== 'overview' && (
+            <button
+              type="button"
+              onClick={() => handleSelectNav('overview')}
+              aria-label="Back to Dashboard Home"
+              className="lg:hidden h-11 px-3.5 rounded-full bg-white border border-slate-200 text-[#0B1E3B] shadow-lg hover:border-[#0B1E3B] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+            >
+              <Home className="w-4 h-4 text-[#C99A3B]" />
+              <span>Home</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={scrollToTop}
+            aria-label="Back to top"
+            title="Back to top"
+            className="h-11 px-3.5 rounded-full bg-[#0B1E3B] hover:bg-[#14305C] text-white border border-[#C99A3B]/50 shadow-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <ArrowUp className="w-4 h-4 text-[#D8B25E]" />
+            <span>Top</span>
+          </button>
+        </div>
+      )}
 
       {/* ================================================================== */}
       {/* GLOBAL CONFIRMATION DIALOG FOR DESTRUCTIVE ACTIONS                 */}
