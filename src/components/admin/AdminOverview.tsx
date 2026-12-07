@@ -1,13 +1,13 @@
 import React, { useMemo } from 'react';
 import {
-  GraduationCap,
   Bell,
   FileText,
   BookOpen,
+  Camera,
   Inbox,
+  GraduationCap,
   Plus,
   ArrowUpRight,
-  Camera,
   Settings,
   Edit3,
   Clock,
@@ -28,15 +28,11 @@ import {
 
 export type AdminModuleTab =
   | 'overview'
-  | 'learningResources'
-  | 'resultPortal'
   | 'notices'
-  | 'gallery'
-  | 'customButtons'
   | 'downloads'
-  | 'publicInfo'
-  | 'students'
-  | 'inquiries'
+  | 'learningResources'
+  | 'gallery'
+  | 'admissions'
   | 'settings'
   | 'users';
 
@@ -77,59 +73,55 @@ export function AdminOverview({
   onEditDownload,
   onEditResource,
 }: AdminOverviewProps) {
-  const enrolledCount = useMemo(
-    () => inquiries.filter((i) => i.status === 'enrolled').length,
-    [inquiries]
-  );
-
-  // Deduplicate student records by rollNumber + enrolled student names (real DB values only)
-  const totalStudentsCount = enrolledCount + studentResults.length;
   const urgentNoticesCount = notices.filter((n) => n.isImportant).length;
   const publishedDownloadsCount = downloads.filter((d) => d.isActive !== false).length;
   const draftDownloadsCount = downloads.length - publishedDownloadsCount;
   const publishedResourcesCount = learningResources.filter((r) => r.isActive !== false).length;
   const draftResourcesCount = learningResources.length - publishedResourcesCount;
-  const newInquiriesCount = inquiries.filter((i) => i.status === 'new').length;
+  const publishedGalleryCount = gallery.filter((g) => g.isActive !== false).length;
+  const draftGalleryCount = gallery.length - publishedGalleryCount;
 
-  const statCards = [
+  const newInquiriesCount = inquiries.filter((i) => i.status === 'new').length;
+  const enrolledCount = useMemo(
+    () => inquiries.filter((i) => i.status === 'enrolled').length,
+    [inquiries]
+  );
+
+  const primaryKpis = [
     {
-      label: 'Total Students',
-      value: inquiriesLoading || resultsLoading ? '—' : totalStudentsCount,
-      detail: `${enrolledCount} enrolled · ${studentResults.length} records`,
-      icon: GraduationCap,
-      target: 'students' as AdminModuleTab,
-    },
-    {
-      label: 'Published Notices',
+      label: 'Total Notices',
       value: notices.length,
-      detail: `${urgentNoticesCount} urgent priority`,
+      detail:
+        urgentNoticesCount > 0
+          ? `${urgentNoticesCount} priority · ${notices.length - urgentNoticesCount} standard`
+          : 'All live on notice board',
       icon: Bell,
       target: 'notices' as AdminModuleTab,
     },
     {
       label: 'PDF Downloads',
-      value: publishedDownloadsCount,
-      detail: `${downloads.length} total · ${draftDownloadsCount} draft`,
+      value: downloads.length,
+      detail: `${publishedDownloadsCount} published · ${draftDownloadsCount} draft`,
       icon: FileText,
       target: 'downloads' as AdminModuleTab,
     },
     {
       label: 'Learning Resources',
-      value: publishedResourcesCount,
-      detail: `${learningResources.length} total · ${draftResourcesCount} draft`,
+      value: learningResources.length,
+      detail: `${publishedResourcesCount} published · ${draftResourcesCount} draft`,
       icon: BookOpen,
       target: 'learningResources' as AdminModuleTab,
     },
     {
-      label: 'Recent Enquiries',
-      value: inquiriesLoading ? '—' : inquiries.length,
-      detail: `${newInquiriesCount} awaiting review`,
-      icon: Inbox,
-      target: 'inquiries' as AdminModuleTab,
+      label: 'Gallery Items',
+      value: gallery.length,
+      detail: `${publishedGalleryCount} published · ${draftGalleryCount} draft`,
+      icon: Camera,
+      target: 'gallery' as AdminModuleTab,
     },
   ];
 
-  // Build real chronological recent activity list from Firestore collections
+  // Genuine recent activity: strictly include ONLY records carrying real Firestore timestamps
   const recentActivities = useMemo(() => {
     type ActivityRow = {
       id: string;
@@ -145,16 +137,17 @@ export function AdminOverview({
 
     const items: ActivityRow[] = [];
 
-    inquiries.slice(0, 6).forEach((inq) => {
+    inquiries.forEach((inq) => {
       const ms = extractTimestampMs(inq.updatedAt || inq.createdAt);
+      if (ms <= 0) return;
       items.push({
         id: `inq-${inq.id}`,
-        type: 'Enquiry',
+        type: 'Admission Enquiry',
         title: `${inq.studentName} (${inq.applyingForClass})`,
         meta: `Parent: ${inq.parentName} · ${inq.boardingType || 'Day Scholar'}`,
-        timeLabel: formatAdminTimestamp(inq.createdAt, 'Recent'),
+        timeLabel: formatAdminTimestamp(inq.updatedAt || inq.createdAt, ''),
         sortMs: ms,
-        target: 'inquiries',
+        target: 'admissions',
         tone:
           inq.status === 'new'
             ? 'warning'
@@ -165,15 +158,16 @@ export function AdminOverview({
       });
     });
 
-    notices.slice(0, 4).forEach((n) => {
+    notices.forEach((n) => {
       const raw = n as NoticeItem & { updatedAt?: unknown; createdAt?: unknown };
       const ms = extractTimestampMs(raw.updatedAt || raw.createdAt);
+      if (ms <= 0) return;
       items.push({
         id: `not-${n.id}`,
-        type: 'Notice',
+        type: 'Notice Board',
         title: n.title,
         meta: `${n.category} · ${n.dateLabel}`,
-        timeLabel: formatAdminTimestamp(raw.updatedAt || raw.createdAt, n.dateLabel),
+        timeLabel: formatAdminTimestamp(raw.updatedAt || raw.createdAt, ''),
         sortMs: ms,
         target: 'notices',
         tone: n.isImportant ? 'urgent' : 'published',
@@ -181,15 +175,16 @@ export function AdminOverview({
       });
     });
 
-    downloads.slice(0, 3).forEach((d) => {
+    downloads.forEach((d) => {
       const raw = d as DownloadDocItem & { updatedAt?: unknown; createdAt?: unknown };
       const ms = extractTimestampMs(raw.updatedAt || raw.createdAt);
+      if (ms <= 0) return;
       items.push({
         id: `dl-${d.id}`,
-        type: 'Document',
+        type: 'PDF Document',
         title: d.title,
         meta: `${d.category} · ${d.fileSize}`,
-        timeLabel: formatAdminTimestamp(raw.updatedAt || raw.createdAt, 'Active'),
+        timeLabel: formatAdminTimestamp(raw.updatedAt || raw.createdAt, ''),
         sortMs: ms,
         target: 'downloads',
         tone: d.isActive !== false ? 'published' : 'draft',
@@ -197,14 +192,31 @@ export function AdminOverview({
       });
     });
 
-    gallery.slice(0, 2).forEach((g) => {
+    learningResources.forEach((r) => {
+      const ms = extractTimestampMs(r.updatedAt || r.createdAt);
+      if (ms <= 0) return;
+      items.push({
+        id: `res-${r.id}`,
+        type: 'Learning Resource',
+        title: r.title,
+        meta: `${r.classLevel} · ${r.subject}`,
+        timeLabel: formatAdminTimestamp(r.updatedAt || r.createdAt, ''),
+        sortMs: ms,
+        target: 'learningResources',
+        tone: r.isActive !== false ? 'published' : 'draft',
+        statusText: r.isActive !== false ? 'Published' : 'Draft',
+      });
+    });
+
+    gallery.forEach((g) => {
       const ms = extractTimestampMs(g.updatedAt || g.createdAt);
+      if (ms <= 0) return;
       items.push({
         id: `gal-${g.id}`,
         type: 'Gallery',
         title: g.title,
         meta: `${g.category} · ${g.type === 'group' ? `${g.imageUrls?.length || 2} slides` : 'Single photo'}`,
-        timeLabel: formatAdminTimestamp(g.updatedAt || g.createdAt, g.dateLabel || 'Gallery'),
+        timeLabel: formatAdminTimestamp(g.updatedAt || g.createdAt, ''),
         sortMs: ms,
         target: 'gallery',
         tone: g.isActive !== false ? 'published' : 'draft',
@@ -213,7 +225,7 @@ export function AdminOverview({
     });
 
     return items.sort((a, b) => b.sortMs - a.sortMs).slice(0, 7);
-  }, [inquiries, notices, downloads, gallery]);
+  }, [inquiries, notices, downloads, learningResources, gallery]);
 
   const recentContentRows = useMemo(() => {
     type ContentRow = {
@@ -272,31 +284,31 @@ export function AdminOverview({
 
   return (
     <div className="space-y-6">
-      {/* KPI Statistics Grid */}
-      <section aria-label="School key statistics">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-          {statCards.map((card) => {
+      {/* Core 4-Metric Content KPI Strip */}
+      <section aria-label="Core content metrics">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+          {primaryKpis.map((card) => {
             const Icon = card.icon;
             return (
               <button
                 key={card.label}
                 type="button"
                 onClick={() => onNavigate(card.target)}
-                className="group text-left bg-white rounded-xl border border-slate-200 hover:border-[#C99A3B] p-4 sm:p-5 transition-colors shadow-[0_1px_2px_rgba(11,30,59,0.04)] cursor-pointer"
+                className="group text-left bg-white rounded-lg border border-slate-200 hover:border-[#0B1E3B] p-4 sm:p-5 transition-colors duration-150 shadow-[0_1px_2px_rgba(11,30,59,0.03)] cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-500">
+                  <span className="text-xs font-medium text-slate-600 truncate">
                     {card.label}
                   </span>
-                  <div className="w-8 h-8 rounded-lg bg-[#0B1E3B]/5 text-[#0B1E3B] group-hover:bg-[#0B1E3B] group-hover:text-[#D8B25E] flex items-center justify-center transition-colors shrink-0">
+                  <div className="w-8 h-8 rounded-md bg-slate-100 text-[#0B1E3B] group-hover:bg-[#0B1E3B] group-hover:text-white flex items-center justify-center transition-colors duration-150 shrink-0">
                     <Icon className="w-4 h-4" />
                   </div>
                 </div>
                 <div className="mt-3 flex items-baseline justify-between gap-2">
-                  <span className="font-display text-2xl sm:text-[26px] font-bold text-[#0B1E3B] tabular-nums leading-none">
+                  <span className="font-display text-2xl sm:text-3xl font-bold text-[#0B1E3B] tabular-nums leading-none">
                     {card.value}
                   </span>
-                  <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-[#C99A3B] transition-colors shrink-0" />
+                  <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-[#0B1E3B] transition-colors duration-150 shrink-0" />
                 </div>
                 <p className="mt-2 text-[11px] text-slate-500 truncate">{card.detail}</p>
               </button>
@@ -305,110 +317,139 @@ export function AdminOverview({
         </div>
       </section>
 
-      {/* Quick Actions */}
-      <section className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
-        <div className="flex items-center justify-between gap-2 mb-3.5">
-          <div>
-            <h3 className="font-display font-bold text-sm text-[#0B1E3B]">
-              Quick Actions
-            </h3>
-            <p className="text-xs text-slate-500">
-              Create or manage school content directly from the dashboard.
+      {/* Secondary Admissions & Quick Actions Row */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Admissions & Student Records Summary */}
+        <div className="lg:col-span-5 bg-white rounded-lg border border-slate-200 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 grid grid-cols-1 sm:grid-cols-2 shadow-[0_1px_2px_rgba(11,30,59,0.03)]">
+          <button
+            type="button"
+            onClick={() => onNavigate('admissions')}
+            className="p-4 sm:p-5 text-left hover:bg-slate-50/70 transition-colors duration-150 cursor-pointer flex flex-col justify-between"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-600">Admission Enquiries</span>
+              <Inbox className="w-4 h-4 text-slate-400 shrink-0" />
+            </div>
+            <div className="mt-2.5 flex items-baseline gap-2">
+              <span className="font-display text-2xl font-bold text-[#0B1E3B] tabular-nums">
+                {inquiriesLoading ? '—' : inquiries.length}
+              </span>
+              {!inquiriesLoading && newInquiriesCount > 0 && (
+                <span className="text-[11px] font-semibold text-[#B45309] tabular-nums">
+                  {newInquiriesCount} new
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1">
+              {enrolledCount} enrolled admissions
             </p>
-          </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('admissions')}
+            className="p-4 sm:p-5 text-left hover:bg-slate-50/70 transition-colors duration-150 cursor-pointer flex flex-col justify-between"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-600">Student Records</span>
+              <GraduationCap className="w-4 h-4 text-slate-400 shrink-0" />
+            </div>
+            <div className="mt-2.5">
+              <span className="font-display text-2xl font-bold text-[#0B1E3B] tabular-nums">
+                {resultsLoading ? '—' : studentResults.length}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Stored academic evaluations
+            </p>
+          </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          <button
-            type="button"
-            onClick={onQuickAddNotice}
-            className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#D8B25E] shrink-0" />
-            <span className="truncate">New Notice</span>
-          </button>
+        {/* Quick Actions Panel */}
+        <div className="lg:col-span-7 bg-white rounded-lg border border-slate-200 p-4 sm:p-5 shadow-[0_1px_2px_rgba(11,30,59,0.03)] flex flex-col justify-between">
+          <div className="mb-3">
+            <h2 className="font-display font-bold text-sm text-[#0B1E3B]">Quick Actions</h2>
+            <p className="text-xs text-slate-500">
+              Publish updates or jump directly to school management workflows.
+            </p>
+          </div>
 
-          <button
-            type="button"
-            onClick={onQuickAddDownload}
-            className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <FileText className="w-3.5 h-3.5 text-[#C99A3B] shrink-0" />
-            <span className="truncate">Upload PDF</span>
-          </button>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            <button
+              type="button"
+              onClick={onQuickAddNotice}
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">New Notice</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onQuickAddResource}
-            className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-[#C99A3B] shrink-0" />
-            <span className="truncate">Add Resource</span>
-          </button>
+            <button
+              type="button"
+              onClick={onQuickAddDownload}
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-md border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">Add PDF</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onQuickAddGallery}
-            className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Camera className="w-3.5 h-3.5 text-[#C99A3B] shrink-0" />
-            <span className="truncate">Add Photo</span>
-          </button>
+            <button
+              type="button"
+              onClick={onQuickAddResource}
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-md border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">Add Resource</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => onNavigate('inquiries')}
-            className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Inbox className="w-3.5 h-3.5 text-[#C99A3B] shrink-0" />
-            <span className="truncate">Enquiries</span>
-          </button>
+            <button
+              type="button"
+              onClick={onQuickAddGallery}
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-md border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer"
+            >
+              <Camera className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">Add Photo</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => onNavigate('settings')}
-            className="flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-lg border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5 text-[#C99A3B] shrink-0" />
-            <span className="truncate">Settings</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('settings')}
+              className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-md border border-slate-200 bg-white hover:border-[#0B1E3B] hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">Settings</span>
+            </button>
+          </div>
         </div>
       </section>
 
-      {/* Recent Activities + Recently Updated Content */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Recent Activities */}
-        <section className="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-[0_1px_2px_rgba(11,30,59,0.04)] overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-            <div>
-              <h3 className="font-display font-bold text-sm text-[#0B1E3B]">
-                Recent Activity
-              </h3>
-              <p className="text-xs text-slate-500">
-                Latest live database entries across enquiries, notices, documents, and gallery.
-              </p>
+      {/* Genuine Recent Activity (only when real timestamped activity exists) + Content Access */}
+      <div
+        className={`grid grid-cols-1 ${
+          recentActivities.length > 0 ? 'lg:grid-cols-12' : ''
+        } gap-6 items-start`}
+      >
+        {recentActivities.length > 0 && (
+          <section className="lg:col-span-7 bg-white rounded-lg border border-slate-200 shadow-[0_1px_2px_rgba(11,30,59,0.03)] overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-sm text-[#0B1E3B]">
+                  Recent Activity
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Latest timestamped updates recorded in Firestore.
+                </p>
+              </div>
+              <Clock className="w-4 h-4 text-slate-400 shrink-0" />
             </div>
-            <Clock className="w-4 h-4 text-slate-400 shrink-0" />
-          </div>
 
-          {inquiriesLoading && recentActivities.length === 0 ? (
-            <div className="p-5 space-y-3">
-              {[1, 2, 3, 4].map((n) => (
-                <div key={n} className="h-12 rounded-lg bg-slate-100 animate-pulse" />
-              ))}
-            </div>
-          ) : recentActivities.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500">
-              No recent database records yet. Add a notice, PDF, or gallery item to get started.
-            </div>
-          ) : (
             <div className="divide-y divide-slate-100">
               {recentActivities.map((act) => (
                 <button
                   key={act.id}
                   type="button"
                   onClick={() => onNavigate(act.target)}
-                  className="w-full text-left px-5 py-3.5 hover:bg-slate-50 transition-colors flex items-start justify-between gap-3 cursor-pointer"
+                  className="w-full text-left px-5 py-3.5 hover:bg-slate-50 transition-colors duration-150 flex items-start justify-between gap-3 cursor-pointer"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 text-[11px] text-slate-500">
@@ -427,38 +468,48 @@ export function AdminOverview({
                 </button>
               ))}
             </div>
-          )}
-        </section>
+          </section>
+        )}
 
-        {/* Recently Updated Content */}
-        <section className="lg:col-span-5 bg-white rounded-xl border border-slate-200 shadow-[0_1px_2px_rgba(11,30,59,0.04)] overflow-hidden">
+        {/* Active Content Quick-Edit List */}
+        <section
+          className={`${
+            recentActivities.length > 0 ? 'lg:col-span-5' : 'w-full'
+          } bg-white rounded-lg border border-slate-200 shadow-[0_1px_2px_rgba(11,30,59,0.03)] overflow-hidden`}
+        >
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
             <div>
-              <h3 className="font-display font-bold text-sm text-[#0B1E3B]">
-                Recently Updated Content
-              </h3>
+              <h2 className="font-display font-bold text-sm text-[#0B1E3B]">
+                Manage Content Records
+              </h2>
               <p className="text-xs text-slate-500">
-                Quick edit access for published and draft records.
+                Direct edit access to live notices, PDFs, and study resources.
               </p>
             </div>
           </div>
 
           {recentContentRows.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
-              No content records found in Firestore yet.
+              No content records available yet. Use Quick Actions above to publish your first entry.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
               {recentContentRows.map((row) => (
                 <div
                   key={row.id}
-                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors duration-150"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 text-[11px] text-slate-500">
                       <span className="font-semibold text-[#0B1E3B]">{row.module}</span>
                       <span aria-hidden="true">·</span>
-                      <span className={row.published ? 'text-emerald-700 font-medium' : 'text-slate-500 font-medium'}>
+                      <span
+                        className={
+                          row.published
+                            ? 'text-emerald-700 font-medium'
+                            : 'text-slate-500 font-medium'
+                        }
+                      >
                         {row.published ? 'Published' : 'Draft'}
                       </span>
                     </div>
@@ -471,7 +522,7 @@ export function AdminOverview({
                     type="button"
                     onClick={row.onEdit}
                     aria-label={`Edit ${row.title}`}
-                    className="px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 bg-white hover:border-[#0B1E3B] hover:text-[#0B1E3B] text-slate-600 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+                    className="px-2.5 py-1.5 min-h-[34px] rounded-md border border-slate-200 bg-white hover:border-[#0B1E3B] hover:text-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors duration-150 cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     <span>Edit</span>

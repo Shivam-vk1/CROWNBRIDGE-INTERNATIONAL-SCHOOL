@@ -23,13 +23,11 @@ import {
   Bell,
   Inbox,
   Settings,
-  Link as LinkIcon,
   Plus,
   Trash2,
   Edit3,
   Check,
   X,
-  Database,
   Globe,
   LogOut,
   ExternalLink,
@@ -42,12 +40,10 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   Layers,
-  Sparkles,
+  RefreshCw,
   Download,
   BookOpen,
-  GraduationCap,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -84,6 +80,8 @@ import {
   AdminModal,
   ConfirmDialog,
   EmptyState,
+  FieldError,
+  FormSection,
   PaginationBar,
   SearchInput,
   StatusLabel,
@@ -97,10 +95,7 @@ import {
   StudentResultFormInput,
 } from './admin/AdminStudentsSection';
 import {
-  AdminPublicInfoSection,
-  AdminResultPortalSection,
-  AdminCustomButtonsSection,
-  AdminGeneralSettingsSection,
+  AdminWebsiteSettingsHub,
   AdminUsersSection,
 } from './admin/AdminSettingsSection';
 
@@ -170,11 +165,21 @@ export default function AdminDashboard({
   onSettingsSaved,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminModuleTab>('overview');
+  const [admissionsSubTab, setAdmissionsSubTab] = useState<'inquiries' | 'students'>('inquiries');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const [modalErrors, setModalErrors] = useState<Record<string, string>>({});
+
+  const clearModalError = (field: string) => {
+    setModalErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
 
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error';
@@ -235,6 +240,13 @@ export default function AdminDashboard({
   const isSuperAdmin = Boolean(
     user && (user.email === BOOTSTRAPPED_ADMIN_EMAIL || adminRole === 'super_admin')
   );
+
+  // Guard Admin Users route for non-super-admin roles
+  useEffect(() => {
+    if (!isSuperAdmin && activeTab === 'users') {
+      setActiveTab('overview');
+    }
+  }, [isSuperAdmin, activeTab]);
 
   // --- REAL-TIME FIRESTORE STATE ---
   const [inquiries, setInquiries] = useState<AdmissionInquiryItem[]>([]);
@@ -529,7 +541,8 @@ export default function AdminDashboard({
   };
 
   const handleLogout = async () => {
-    setProfileMenuOpen(false);
+    setNotifPopoverOpen(false);
+    setMobileDrawerOpen(false);
     try {
       sessionStorage.removeItem('cbis_staff_session');
       localStorage.removeItem('cbis_staff_session');
@@ -559,6 +572,7 @@ export default function AdminDashboard({
     setNewUserName('');
     setNewUserEmail('');
     setNewUserActive(true);
+    setModalErrors({});
     setStaffModalOpen(true);
   };
 
@@ -567,6 +581,7 @@ export default function AdminDashboard({
     setNewUserName(staff.name);
     setNewUserEmail(staff.userId || staff.email);
     setNewUserActive(staff.isActive !== false);
+    setModalErrors({});
     setStaffModalOpen(true);
   };
 
@@ -577,21 +592,26 @@ export default function AdminDashboard({
       return;
     }
     const rawIdOrEmail = newUserEmail.trim();
-    const name = newUserName.trim() || 'College Staff Administrator';
-    if (!rawIdOrEmail) {
-      showMessage('error', 'Please enter a valid Staff User ID or Email.');
-      return;
-    }
+    const rawName = newUserName.trim();
+    const errs: Record<string, string> = {};
+    if (!rawName) errs.staffName = 'Staff full name or department is required.';
+    if (!rawIdOrEmail) errs.staffEmail = 'Staff User ID or Email is required.';
 
+    const name = rawName || 'College Staff Administrator';
     const cleanUserId = rawIdOrEmail.includes('@') ? rawIdOrEmail.split('@')[0] : rawIdOrEmail;
     const normalizedEmail = rawIdOrEmail.includes('@')
       ? rawIdOrEmail
       : `${rawIdOrEmail.replace(/[^a-zA-Z0-9._-]/g, '_')}@crownbridge.edu.in`;
 
-    if (normalizedEmail.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
-      showMessage('error', 'Cannot overwrite the Master Developer account.');
+    if (rawIdOrEmail && normalizedEmail.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+      errs.staffEmail = 'Cannot overwrite the primary Super Administrator account.';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setModalErrors(errs);
       return;
     }
+    setModalErrors({});
 
     setUserCreating(true);
     const targetUid = editingStaffUid || sanitizeId(`staff-${cleanUserId.toLowerCase()}`);
@@ -889,6 +909,7 @@ export default function AdminDashboard({
     setNoticeDateLabel('October 2026');
     setNoticeContent('');
     setNoticeImportant(false);
+    setModalErrors({});
     setNoticeModalOpen(true);
   };
 
@@ -899,6 +920,7 @@ export default function AdminDashboard({
     setNoticeDateLabel(item.dateLabel);
     setNoticeContent(item.content);
     setNoticeImportant(item.isImportant);
+    setModalErrors({});
     setNoticeModalOpen(true);
   };
 
@@ -912,10 +934,14 @@ export default function AdminDashboard({
     const cleanContent = noticeContent.trim().slice(0, 2000);
     const cleanDate = noticeDateLabel.trim().slice(0, 40) || `Session ${siteSettings.academicSession}`;
 
-    if (!cleanTitle || !cleanContent) {
-      showMessage('error', 'Please provide both headline and notice details.');
+    const errs: Record<string, string> = {};
+    if (!cleanTitle) errs.noticeTitle = 'Notice headline is required.';
+    if (!cleanContent) errs.noticeContent = 'Notice announcement details are required.';
+    if (Object.keys(errs).length > 0) {
+      setModalErrors(errs);
       return;
     }
+    setModalErrors({});
 
     setSavingNotice(true);
     const docId = editingNoticeId || sanitizeId(`notice-${Date.now()}`);
@@ -997,6 +1023,7 @@ export default function AdminDashboard({
     setDownloadUrl('');
     setDownloadActive(true);
     setDownloadSortOrder(downloads.length + 1);
+    setModalErrors({});
     setDownloadModalOpen(true);
   };
 
@@ -1008,6 +1035,7 @@ export default function AdminDashboard({
     setDownloadUrl(item.fileUrl || '');
     setDownloadActive(item.isActive !== false);
     setDownloadSortOrder(item.sortOrder ?? item.order ?? 1);
+    setModalErrors({});
     setDownloadModalOpen(true);
   };
 
@@ -1015,7 +1043,10 @@ export default function AdminDashboard({
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 15 * 1024 * 1024) {
-      showMessage('error', 'File size exceeds 15 MB. Please choose a smaller PDF or use a URL.');
+      setModalErrors((prev) => ({
+        ...prev,
+        downloadUrl: 'File size exceeds 15 MB. Choose a smaller PDF or paste a web URL.',
+      }));
       return;
     }
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
@@ -1025,11 +1056,13 @@ export default function AdminDashboard({
     if (!downloadTitle.trim()) {
       const rawName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
       setDownloadTitle(rawName.charAt(0).toUpperCase() + rawName.slice(1));
+      clearModalError('downloadTitle');
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setDownloadUrl(reader.result);
+        clearModalError('downloadUrl');
         showMessage('success', `Loaded "${file.name}" (${formattedSize}). Save to publish.`);
       }
     };
@@ -1043,9 +1076,9 @@ export default function AdminDashboard({
     const cleanSize = downloadSize.trim().slice(0, 60) || 'PDF · 450 KB';
     const cleanUrl = downloadUrl.trim().slice(0, 2000000) || '#';
 
+    const errs: Record<string, string> = {};
     if (!cleanTitle) {
-      showMessage('error', 'Please enter a document title.');
-      return;
+      errs.downloadTitle = 'Document title is required.';
     }
 
     const lowerUrl = cleanUrl.toLowerCase();
@@ -1054,9 +1087,14 @@ export default function AdminDashboard({
       lowerUrl.startsWith('vbscript:') ||
       (lowerUrl.startsWith('data:') && !lowerUrl.startsWith('data:application/pdf;base64,'))
     ) {
-      showMessage('error', 'Unsupported document URL. Use an https:// link, /assets path, or PDF upload.');
+      errs.downloadUrl = 'Unsupported document URL. Use an https:// link, /assets path, or PDF upload.';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setModalErrors(errs);
       return;
     }
+    setModalErrors({});
 
     setSavingDownload(true);
     const docId = editingDownloadId || sanitizeId(`dl-${Date.now()}`);
@@ -1177,6 +1215,7 @@ export default function AdminDashboard({
     setResDescription('');
     setResActive(true);
     setResSortOrder(learningResources.length + 1);
+    setModalErrors({});
     setResourceModalOpen(true);
   };
 
@@ -1191,6 +1230,7 @@ export default function AdminDashboard({
     setResDescription(item.description || '');
     setResActive(item.isActive !== false);
     setResSortOrder(item.sortOrder || 1);
+    setModalErrors({});
     setResourceModalOpen(true);
   };
 
@@ -1234,19 +1274,25 @@ export default function AdminDashboard({
     if (!currentUser || !currentIsAdmin) return;
     const cleanTitle = resTitle.trim().slice(0, 200);
     const cleanUrl = resUrl.trim().slice(0, 1000);
-    if (!cleanTitle || !cleanUrl) {
-      showMessage('error', 'Please enter both resource title and URL.');
+    const errs: Record<string, string> = {};
+    if (!cleanTitle) errs.resTitle = 'Resource or textbook title is required.';
+    if (!cleanUrl) {
+      errs.resUrl = 'A verified https:// or /assets resource URL is required.';
+    } else {
+      const lowerResUrl = cleanUrl.toLowerCase();
+      if (
+        lowerResUrl.startsWith('javascript:') ||
+        lowerResUrl.startsWith('vbscript:') ||
+        lowerResUrl.startsWith('data:')
+      ) {
+        errs.resUrl = 'Enter a valid https:// or internal /assets resource URL.';
+      }
+    }
+    if (Object.keys(errs).length > 0) {
+      setModalErrors(errs);
       return;
     }
-    const lowerResUrl = cleanUrl.toLowerCase();
-    if (
-      lowerResUrl.startsWith('javascript:') ||
-      lowerResUrl.startsWith('vbscript:') ||
-      lowerResUrl.startsWith('data:')
-    ) {
-      showMessage('error', 'Please enter a valid https:// or internal /assets resource URL.');
-      return;
-    }
+    setModalErrors({});
 
     setSavingResource(true);
     const resourceId = editingResourceId || sanitizeId(`res-${Date.now()}`);
@@ -1414,6 +1460,7 @@ export default function AdminDashboard({
     setGalleryActive(true);
     setGallerySortOrder(gallery.length + 1);
     setPreviewSlideIdx(0);
+    setModalErrors({});
     setGalleryModalOpen(true);
   };
 
@@ -1435,6 +1482,7 @@ export default function AdminDashboard({
     setGalleryActive(item.isActive !== false);
     setGallerySortOrder(item.sortOrder || 1);
     setPreviewSlideIdx(0);
+    setModalErrors({});
     setGalleryModalOpen(true);
   };
 
@@ -1483,9 +1531,9 @@ export default function AdminDashboard({
     e.preventDefault();
     if (!currentUser || !currentIsAdmin) return;
     const cleanTitle = galleryTitle.trim().slice(0, 160);
+    const errs: Record<string, string> = {};
     if (!cleanTitle) {
-      showMessage('error', 'Please enter a title for the photo or album.');
-      return;
+      errs.galleryTitle = 'Photo or event title is required.';
     }
 
     let primaryUrl = galleryImageUrl.trim();
@@ -1497,16 +1545,16 @@ export default function AdminDashboard({
         .filter((u) => u.length > 0)
         .slice(0, 20);
       if (validUrls.length === 0) {
-        showMessage('error', 'Please enter at least one photo URL for the carousel.');
-        return;
+        errs.galleryMedia = 'Provide at least one image URL for this multi-slide album.';
+      } else {
+        primaryUrl = validUrls[0];
       }
-      primaryUrl = validUrls[0];
     } else {
       if (!primaryUrl) {
-        showMessage('error', 'Please provide a direct image URL.');
-        return;
+        errs.galleryMedia = 'Direct image URL is required.';
+      } else {
+        validUrls = [primaryUrl];
       }
-      validUrls = [primaryUrl];
     }
 
     const hasUnsafeImg = validUrls.some((u) => {
@@ -1514,9 +1562,14 @@ export default function AdminDashboard({
       return lower.startsWith('javascript:') || lower.startsWith('vbscript:');
     });
     if (hasUnsafeImg) {
-      showMessage('error', 'Invalid image URL detected. Use https:// or verified asset links.');
+      errs.galleryMedia = 'Invalid image URL detected. Use https:// or verified asset paths.';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setModalErrors(errs);
       return;
     }
+    setModalErrors({});
 
     setSavingGallery(true);
     const docId = editingGalleryId || sanitizeId(`gal-${Date.now()}`);
@@ -2059,7 +2112,7 @@ export default function AdminDashboard({
     return <AdminAccessDeniedView onBackToSite={onBackToSite} onLogout={handleLogout} />;
   }
 
-  // --- SIDEBAR NAVIGATION STRUCTURE (7 REQUESTED GROUPS) ---
+  // --- ENTERPRISE SIDEBAR NAVIGATION (CLEAN, IDENTIFIABLE MODULES) ---
   const navGroups: Array<{
     groupLabel: string;
     items: Array<{
@@ -2070,142 +2123,92 @@ export default function AdminDashboard({
     }>;
   }> = [
     {
-      groupLabel: 'Dashboard',
-      items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }],
+      groupLabel: 'Overview',
+      items: [{ id: 'overview', label: 'Dashboard', icon: LayoutDashboard }],
     },
     {
-      groupLabel: 'Academics',
+      groupLabel: 'Content & Academics',
       items: [
+        { id: 'notices', label: 'Notice Board', icon: Bell, badge: notices.length },
+        { id: 'downloads', label: 'PDF Downloads', icon: FileText, badge: downloads.length },
         {
           id: 'learningResources',
           label: 'Learning Resources',
           icon: BookOpen,
           badge: learningResources.length,
         },
-        { id: 'resultPortal', label: 'Results Portal', icon: ExternalLink },
+        { id: 'gallery', label: 'Gallery', icon: Camera, badge: gallery.length },
       ],
     },
     {
-      groupLabel: 'Content Management',
-      items: [
-        { id: 'notices', label: 'Notice Board', icon: Bell, badge: notices.length },
-        { id: 'gallery', label: 'Campus Gallery', icon: Camera, badge: gallery.length },
-        { id: 'customButtons', label: 'Custom Buttons', icon: LinkIcon },
-      ],
-    },
-    {
-      groupLabel: 'Documents',
-      items: [
-        { id: 'downloads', label: 'PDF Downloads', icon: FileText, badge: downloads.length },
-        { id: 'publicInfo', label: 'Prospectus Bulletin', icon: ImageIcon },
-      ],
-    },
-    {
-      groupLabel: 'Students',
+      groupLabel: 'Admissions & System',
       items: [
         {
-          id: 'students',
-          label: 'Students & Records',
-          icon: GraduationCap,
-          badge: enrolledInquiries.length + studentResults.length,
-        },
-      ],
-    },
-    {
-      groupLabel: 'Communication',
-      items: [
-        {
-          id: 'inquiries',
-          label: 'Admission Inquiries',
+          id: 'admissions',
+          label: 'Admissions',
           icon: Inbox,
           badge: newInquiries.length > 0 ? newInquiries.length : undefined,
         },
-      ],
-    },
-    {
-      groupLabel: 'Settings',
-      items: [
-        { id: 'settings', label: 'School Settings', icon: Settings },
-        { id: 'users', label: 'Users & Roles', icon: Users },
+        { id: 'settings', label: 'Website Settings', icon: Settings },
+        ...(isSuperAdmin
+          ? [{ id: 'users' as AdminModuleTab, label: 'Admin Users', icon: Users }]
+          : []),
       ],
     },
   ];
 
   const tabMeta: Record<AdminModuleTab, { group: string; title: string; subtitle: string }> = {
     overview: {
-      group: 'Dashboard',
+      group: 'Overview',
       title: 'Dashboard Overview',
       subtitle: `Academic Session ${siteSettings.academicSession} · Real-time school operations`,
     },
-    learningResources: {
-      group: 'Academics',
-      title: 'Learning Resources',
-      subtitle: 'Manage NCERT textbooks, CBSE syllabi, worksheets, and official portals',
-    },
-    resultPortal: {
-      group: 'Academics',
-      title: 'Results Portal',
-      subtitle: 'Control external student examination results link visibility',
-    },
     notices: {
-      group: 'Content Management',
+      group: 'Content & Academics',
       title: 'Notice Board',
       subtitle: 'Publish, edit, and prioritize official circulars for parents and students',
     },
-    gallery: {
-      group: 'Content Management',
-      title: 'Campus Gallery',
-      subtitle: 'Curate campus photography, group carousels, and public visibility',
-    },
-    customButtons: {
-      group: 'Content Management',
-      title: 'Custom Buttons',
-      subtitle: 'Configure dynamic action links on the navigation bar and hero section',
-    },
     downloads: {
-      group: 'Documents',
+      group: 'Content & Academics',
       title: 'PDF Downloads',
       subtitle: 'Upload or link downloadable admission forms, calendars, and syllabi',
     },
-    publicInfo: {
-      group: 'Documents',
-      title: 'Prospectus Bulletin',
-      subtitle: 'Manage the institutional overview brochure on the Downloads page',
+    learningResources: {
+      group: 'Content & Academics',
+      title: 'Learning Resources',
+      subtitle: 'Manage NCERT textbooks, CBSE syllabi, worksheets, and official portals',
     },
-    students: {
-      group: 'Students',
-      title: 'Students & Records',
-      subtitle: 'View enrolled admissions and manage verified student academic records',
+    gallery: {
+      group: 'Content & Academics',
+      title: 'Gallery',
+      subtitle: 'Curate campus photography, multi-slide albums, and public visibility',
     },
-    inquiries: {
-      group: 'Communication',
-      title: 'Admission Inquiries',
-      subtitle: 'Review parent submissions, update enrollment stages, and export CSV reports',
+    admissions: {
+      group: 'Admissions & System',
+      title: 'Admissions',
+      subtitle: 'Manage parent enquiries, enrollment pipeline, and verified student academic records',
     },
     settings: {
-      group: 'Settings',
-      title: 'School Settings',
-      subtitle: 'Manage institutional contact info, address, session, and campus flags',
+      group: 'Admissions & System',
+      title: 'Website Settings',
+      subtitle: 'Configure school profile, prospectus bulletin, results portal, and custom action buttons',
     },
     users: {
-      group: 'Settings',
-      title: 'Users & Roles',
-      subtitle: 'Manage College Administration staff profiles and Firebase Auth access',
+      group: 'Admissions & System',
+      title: 'Admin Users',
+      subtitle: 'Manage College Administration staff profiles and Firebase Authentication roles',
     },
   };
 
   const activeMeta = tabMeta[activeTab];
   const notificationCount = newInquiries.length + notices.filter((n) => n.isImportant).length;
-  const adminInitials = isSuperAdmin ? 'SA' : 'CA';
-  const adminDisplayRole = isSuperAdmin
-    ? 'Super Administrator (Developer)'
-    : 'College Administration';
+  const adminRoleLabel = isSuperAdmin ? 'Super Admin' : 'College Admin';
 
   const handleSelectNav = (tab: AdminModuleTab) => {
+    if (tab === 'users' && !isSuperAdmin) return;
     setActiveTab(tab);
     setMobileDrawerOpen(false);
     setNotifPopoverOpen(false);
-    setProfileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -2264,7 +2267,7 @@ export default function AdminDashboard({
       {navGroups.map((group) => (
         <div key={group.groupLabel} className="space-y-1">
           {!collapsed && (
-            <div className="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-400/90">
+            <div className="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.11em] text-slate-400">
               {group.groupLabel}
             </div>
           )}
@@ -2277,18 +2280,19 @@ export default function AdminDashboard({
                 type="button"
                 onClick={() => handleSelectNav(item.id)}
                 title={collapsed ? item.label : undefined}
+                aria-current={active ? 'page' : undefined}
                 className={`w-full flex items-center ${
                   collapsed ? 'justify-center px-2' : 'justify-between px-3'
-                } py-2.5 min-h-[40px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                } py-2.5 min-h-[40px] rounded-md text-xs font-medium transition-colors duration-150 cursor-pointer ${
                   active
-                    ? 'bg-white/12 text-white font-semibold shadow-[inset_3px_0_0_0_#D8B25E]'
+                    ? 'bg-white/12 text-white font-semibold shadow-[inset_3px_0_0_0_#D99B26]'
                     : 'text-slate-300 hover:bg-white/6 hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <Icon
                     className={`w-4 h-4 shrink-0 ${
-                      active ? 'text-[#D8B25E]' : 'text-slate-400'
+                      active ? 'text-white' : 'text-slate-400'
                     }`}
                   />
                   {!collapsed && <span className="truncate">{item.label}</span>}
@@ -2297,7 +2301,7 @@ export default function AdminDashboard({
                   <span
                     className={`text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded ${
                       active
-                        ? 'bg-[#C99A3B]/25 text-[#F0D38E]'
+                        ? 'bg-white/15 text-white font-semibold'
                         : 'text-slate-400'
                     }`}
                   >
@@ -2317,13 +2321,12 @@ export default function AdminDashboard({
       className="cb-admin-shell min-h-screen bg-[#F4F6FA] text-slate-900 flex font-sans antialiased overflow-x-clip"
       onClick={() => {
         if (notifPopoverOpen) setNotifPopoverOpen(false);
-        if (profileMenuOpen) setProfileMenuOpen(false);
       }}
     >
       {/* Desktop Collapsible Left Sidebar */}
       <aside
         className={`hidden lg:flex flex-col bg-[#0B1E3B] text-white border-r border-[#162F56] shrink-0 sticky top-0 h-screen transition-[width] duration-200 ${
-          sidebarCollapsed ? 'w-[76px]' : 'w-[260px]'
+          sidebarCollapsed ? 'w-[72px]' : 'w-[252px]'
         }`}
       >
         <div
@@ -2336,7 +2339,7 @@ export default function AdminDashboard({
             onClick={() => handleSelectNav('overview')}
             className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
           >
-            <div className="cb-crest-badge w-9 h-9 rounded-lg p-0.5 border border-[#C99A3B]/60 shrink-0 flex items-center justify-center">
+            <div className="cb-crest-badge w-8 h-8 rounded-md p-0.5 border border-white/25 shrink-0 flex items-center justify-center">
               <img
                 src={SCHOOL_ASSETS.logo}
                 alt="Crownbridge Crest"
@@ -2349,7 +2352,7 @@ export default function AdminDashboard({
                 <span className="block font-display font-bold text-sm text-white leading-tight truncate">
                   Crownbridge Admin
                 </span>
-                <span className="block text-[11px] text-[#D8B25E] leading-tight mt-0.5 truncate">
+                <span className="block text-[11px] text-slate-300 leading-tight mt-0.5 truncate">
                   Session {siteSettings.academicSession}
                 </span>
               </div>
@@ -2362,7 +2365,7 @@ export default function AdminDashboard({
               onClick={() => setSidebarCollapsed(true)}
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
-              className="w-8 h-8 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-8 h-8 rounded-md text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer"
             >
               <PanelLeftClose className="w-4 h-4" />
             </button>
@@ -2378,34 +2381,40 @@ export default function AdminDashboard({
               onClick={() => setSidebarCollapsed(false)}
               aria-label="Expand sidebar"
               title="Expand sidebar"
-              className="w-full h-10 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+              className="w-full h-10 rounded-md text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
             >
               <PanelLeftOpen className="w-4 h-4" />
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onBackToSite}
-              className="w-full px-3 py-2 min-h-[38px] rounded-lg bg-white/8 hover:bg-white/15 text-slate-100 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5 text-[#D8B25E]" />
-              <span>View Public Website</span>
-            </button>
+            <div className="px-2.5 py-2 rounded-md bg-white/6 border border-white/10 flex items-center gap-2 text-xs text-slate-200">
+              <ShieldCheck className="w-4 h-4 text-slate-300 shrink-0" />
+              <div className="min-w-0">
+                <p className="font-semibold text-white truncate">{adminRoleLabel}</p>
+                <p className="text-[10.5px] text-slate-400 truncate">
+                  Session {siteSettings.academicSession}
+                </p>
+              </div>
+            </div>
           )}
         </div>
       </aside>
 
       {/* Mobile Slide-Out Navigation Drawer */}
       {mobileDrawerOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Admin navigation drawer">
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin navigation drawer"
+        >
           <div
-            className="fixed inset-0 bg-[#07152B]/65 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-[#07152B]/60"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <div className="relative z-10 w-[280px] max-w-[85vw] bg-[#0B1E3B] text-white h-[100dvh] flex flex-col shadow-2xl">
+          <div className="relative z-10 w-[276px] max-w-[85vw] bg-[#0B1E3B] text-white h-[100dvh] flex flex-col shadow-xl">
             <div className="h-[60px] px-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="cb-crest-badge w-9 h-9 rounded-lg p-0.5 border border-[#C99A3B]/60 shrink-0 flex items-center justify-center">
+                <div className="cb-crest-badge w-8 h-8 rounded-md p-0.5 border border-white/25 shrink-0 flex items-center justify-center">
                   <img
                     src={SCHOOL_ASSETS.logo}
                     alt="Crownbridge Crest"
@@ -2417,7 +2426,7 @@ export default function AdminDashboard({
                   <span className="block font-display font-bold text-sm text-white leading-tight truncate">
                     Crownbridge Admin
                   </span>
-                  <span className="block text-[11px] text-[#D8B25E] leading-tight truncate">
+                  <span className="block text-[11px] text-slate-300 leading-tight truncate">
                     Session {siteSettings.academicSession}
                   </span>
                 </div>
@@ -2426,7 +2435,7 @@ export default function AdminDashboard({
                 type="button"
                 onClick={() => setMobileDrawerOpen(false)}
                 aria-label="Close navigation menu"
-                className="w-9 h-9 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-md text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2434,23 +2443,29 @@ export default function AdminDashboard({
 
             {renderSidebarNav(false)}
 
-            <div className="p-3 border-t border-white/10 flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onBackToSite}
-                className="flex-1 px-3 py-2.5 min-h-[42px] rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Globe className="w-3.5 h-3.5 text-[#D8B25E]" />
-                <span>View Website</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleLogout}
-                aria-label="Sign out"
-                className="px-3 py-2.5 min-h-[42px] rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-200 text-xs font-semibold flex items-center justify-center cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+            <div className="p-3 border-t border-white/10 space-y-2.5 shrink-0">
+              <div className="px-2.5 py-2 rounded-md bg-white/6 border border-white/10 flex items-center gap-2 text-xs text-slate-200">
+                <ShieldCheck className="w-4 h-4 text-slate-300 shrink-0" />
+                <span className="font-semibold text-white truncate">{adminRoleLabel}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onBackToSite}
+                  className="flex-1 px-3 py-2 min-h-[40px] rounded-md bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>View Website</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="px-3 py-2 min-h-[40px] rounded-md bg-red-500/20 hover:bg-red-500/30 text-red-100 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Logout</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2458,27 +2473,29 @@ export default function AdminDashboard({
 
       {/* Main Workspace Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Compact Professional Header (60px) */}
-        <header className="sticky top-0 z-30 h-[60px] bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-3">
-          {/* Left: Mobile Drawer Trigger + Brand (Mobile) / Breadcrumb (Desktop) */}
+        {/* Compact Enterprise Header (60px) */}
+        <header className="sticky top-0 z-30 h-[60px] bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Left: Mobile Menu + Brand/Session (Mobile & Collapsed Sidebar) / Breadcrumb (Desktop) */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
               aria-label="Open admin menu"
-              className="lg:hidden w-10 h-10 rounded-lg border border-slate-200 hover:bg-slate-50 text-[#0B1E3B] flex items-center justify-center shrink-0 cursor-pointer"
+              className="lg:hidden w-9 h-9 rounded-md border border-slate-200 hover:bg-slate-50 text-[#0B1E3B] flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-4 h-4" />
             </button>
 
-            {/* Mobile Logo + Brand (tap to return to Dashboard Home & top) */}
+            {/* School Crest + Crownbridge Admin + Academic Session on Mobile/Tablet & Collapsed Sidebar */}
             <button
               type="button"
               onClick={() => handleSelectNav('overview')}
               aria-label="Go to Admin Dashboard Home"
-              className="flex lg:hidden items-center gap-2 min-w-0 text-left cursor-pointer"
+              className={`items-center gap-2 min-w-0 text-left cursor-pointer ${
+                sidebarCollapsed ? 'flex' : 'flex lg:hidden'
+              }`}
             >
-              <div className="cb-crest-badge w-8 h-8 rounded-lg p-0.5 border border-[#C99A3B]/50 shrink-0 flex items-center justify-center">
+              <div className="cb-crest-badge w-8 h-8 rounded-md p-0.5 border border-slate-200 shrink-0 flex items-center justify-center">
                 <img
                   src={SCHOOL_ASSETS.logo}
                   alt="Crownbridge Crest"
@@ -2486,68 +2503,70 @@ export default function AdminDashboard({
                   className="w-full h-full object-contain"
                 />
               </div>
-              <span className="font-display font-bold text-sm text-[#0B1E3B] truncate">
-                Crownbridge
-              </span>
+              <div className="min-w-0">
+                <span className="block font-display font-bold text-xs sm:text-sm text-[#0B1E3B] leading-tight truncate">
+                  Crownbridge Admin
+                </span>
+                <span className="block text-[10.5px] text-slate-500 leading-tight truncate">
+                  Session {siteSettings.academicSession}
+                </span>
+              </div>
             </button>
 
-            {/* Desktop Contextual Breadcrumb */}
-            <div className="hidden lg:flex items-center gap-2 text-xs min-w-0">
-              <span className="text-slate-400 font-medium whitespace-nowrap">
-                {activeMeta.group}
-              </span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-              <span className="font-display font-semibold text-[#0B1E3B] text-sm truncate">
-                {activeMeta.title}
-              </span>
-            </div>
+            {/* Desktop Contextual Breadcrumb & Session */}
+            {!sidebarCollapsed && (
+              <div className="hidden lg:flex items-center gap-2 text-xs min-w-0">
+                <span className="font-display font-semibold text-[#0B1E3B] text-sm truncate">
+                  {activeMeta.title}
+                </span>
+                <span className="text-slate-300" aria-hidden="true">
+                  /
+                </span>
+                <span className="text-slate-500 font-medium whitespace-nowrap">
+                  Session {siteSettings.academicSession}
+                </span>
+              </div>
+            )}
           </div>
 
-          {/* Right: View Website (Home) + Notifications + Admin Profile Dropdown */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={onBackToSite}
-              className="px-2.5 sm:px-3.5 py-2 min-h-[38px] rounded-lg border border-slate-200 hover:border-[#0B1E3B] bg-white hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              title="Open public school website"
+          {/* Right: Role Indicator + Alerts + Clearly Visible View Website & Logout */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Logged-in Role Display */}
+            <span
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-semibold text-[#0B1E3B] whitespace-nowrap"
+              title={`Signed in as ${adminRoleLabel}`}
             >
-              <Globe className="w-3.5 h-3.5 text-[#C99A3B]" />
-              <span className="sm:hidden">Home</span>
-              <span className="hidden sm:inline">View Website</span>
-            </button>
+              <ShieldCheck className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span>{adminRoleLabel}</span>
+            </span>
 
             {/* Notifications Bell Popover */}
             <div className="relative" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
-                onClick={() => {
-                  setNotifPopoverOpen((prev) => !prev);
-                  setProfileMenuOpen(false);
-                }}
-                aria-label="Admin notifications"
+                onClick={() => setNotifPopoverOpen((prev) => !prev)}
+                aria-label="Admin alerts"
                 aria-expanded={notifPopoverOpen}
-                className={`relative w-10 h-10 rounded-lg border transition-colors flex items-center justify-center cursor-pointer ${
+                className={`relative w-9 h-9 rounded-md border transition-colors duration-150 flex items-center justify-center cursor-pointer ${
                   notifPopoverOpen
                     ? 'bg-[#0B1E3B] border-[#0B1E3B] text-white'
-                    : 'bg-white border-slate-200 hover:border-[#0B1E3B] text-slate-700 hover:text-[#0B1E3B]'
+                    : 'bg-white border-slate-200 hover:border-[#0B1E3B] text-slate-600 hover:text-[#0B1E3B]'
                 }`}
               >
                 <Bell className="w-4 h-4" />
                 {notificationCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-2 right-2 w-2 h-2 rounded-full bg-red-600 ring-2 ring-white"
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-600 ring-2 ring-white"
                   />
                 )}
               </button>
 
               {notifPopoverOpen && (
-                <div className="fixed sm:absolute right-3 sm:right-0 top-[66px] sm:top-full sm:mt-2 w-[calc(100vw-1.5rem)] sm:w-80 bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden z-40">
+                <div className="fixed sm:absolute right-3 sm:right-0 top-[66px] sm:top-full sm:mt-2 w-[calc(100vw-1.5rem)] sm:w-80 bg-white rounded-lg border border-slate-200 shadow-lg overflow-hidden z-40">
                   <div className="px-4 py-3 bg-[#0B1E3B] text-white flex items-center justify-between">
-                    <span className="font-display font-semibold text-xs">
-                      Admin Alerts
-                    </span>
-                    <span className="text-[11px] font-mono text-[#F0D38E] tabular-nums">
+                    <span className="font-display font-semibold text-xs">Admin Alerts</span>
+                    <span className="text-[11px] font-mono text-slate-200 tabular-nums">
                       {newInquiries.length} new enquiries
                     </span>
                   </div>
@@ -2563,7 +2582,10 @@ export default function AdminDashboard({
                           <button
                             key={inq.id}
                             type="button"
-                            onClick={() => handleSelectNav('inquiries')}
+                            onClick={() => {
+                              setAdmissionsSubTab('inquiries');
+                              handleSelectNav('admissions');
+                            }}
                             className="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors cursor-pointer"
                           >
                             <div className="flex items-center justify-between text-[11px] text-slate-500">
@@ -2592,7 +2614,7 @@ export default function AdminDashboard({
                               className="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors cursor-pointer"
                             >
                               <div className="flex items-center justify-between text-[11px] text-slate-500">
-                                <span className="font-semibold text-[#B48426]">Urgent Notice</span>
+                                <span className="font-semibold text-amber-800">Urgent Notice</span>
                                 <span>{n.dateLabel}</span>
                               </div>
                               <p className="text-xs font-semibold text-slate-900 truncate mt-0.5">
@@ -2607,15 +2629,18 @@ export default function AdminDashboard({
                   <div className="p-2.5 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => handleSelectNav('inquiries')}
-                      className="py-1.5 px-2.5 rounded-lg bg-[#0B1E3B] text-white text-[11px] font-semibold cursor-pointer"
+                      onClick={() => {
+                        setAdmissionsSubTab('inquiries');
+                        handleSelectNav('admissions');
+                      }}
+                      className="py-1.5 px-2.5 rounded-md bg-[#0B1E3B] text-white text-[11px] font-semibold cursor-pointer"
                     >
-                      Open Enquiries
+                      Open Admissions
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSelectNav('notices')}
-                      className="py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white text-[#0B1E3B] text-[11px] font-semibold cursor-pointer"
+                      className="py-1.5 px-2.5 rounded-md border border-slate-300 bg-white text-[#0B1E3B] text-[11px] font-semibold cursor-pointer"
                     >
                       Notice Board
                     </button>
@@ -2624,96 +2649,47 @@ export default function AdminDashboard({
               )}
             </div>
 
-            {/* Admin Profile Dropdown (Role lives cleanly inside here) */}
-            <div className="relative" onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                onClick={() => {
-                  setProfileMenuOpen((prev) => !prev);
-                  setNotifPopoverOpen(false);
-                }}
-                aria-label="Admin profile menu"
-                aria-expanded={profileMenuOpen}
-                className="flex items-center gap-2 pl-1.5 pr-2 sm:pr-2.5 py-1 min-h-[40px] rounded-lg border border-slate-200 hover:border-[#0B1E3B] bg-white transition-colors cursor-pointer"
-              >
-                <span className="w-7 h-7 rounded-md bg-[#0B1E3B] text-[#F0D38E] font-display font-bold text-xs flex items-center justify-center shrink-0">
-                  {adminInitials}
-                </span>
-                <span className="hidden md:inline text-xs font-semibold text-[#0B1E3B] max-w-[110px] truncate">
-                  {isSuperAdmin ? 'Super Admin' : 'Staff Admin'}
-                </span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              </button>
+            {/* Clearly Visible View Website Button */}
+            <button
+              type="button"
+              onClick={onBackToSite}
+              className="px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-md border border-slate-300 hover:border-[#0B1E3B] bg-white hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Open public school website"
+            >
+              <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="sm:hidden">Site</span>
+              <span className="hidden sm:inline">View Website</span>
+            </button>
 
-              {profileMenuOpen && (
-                <div className="absolute right-0 top-full mt-2 w-64 bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden z-40">
-                  <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0B1E3B]">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#C99A3B] shrink-0" />
-                      <span className="truncate">{adminDisplayRole}</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Academic Session {siteSettings.academicSession}
-                    </p>
-                  </div>
-
-                  <div className="p-1.5 space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectNav('settings')}
-                      className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
-                    >
-                      <Settings className="w-3.5 h-3.5 text-slate-500" />
-                      <span>School Settings</span>
-                    </button>
-
-                    {isSuperAdmin && (
-                      <button
-                        type="button"
-                        disabled={isSeeding}
-                        onClick={() => {
-                          setProfileMenuOpen(false);
-                          handleSeedDatabase();
-                        }}
-                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                      >
-                        <Database className="w-3.5 h-3.5 text-[#C99A3B]" />
-                        <span>{isSeeding ? 'Syncing Defaults...' : 'Sync Default Catalogs'}</span>
-                      </button>
-                    )}
-
-                    <div className="my-1 border-t border-slate-100" />
-
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-red-700 hover:bg-red-50 flex items-center gap-2 cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Sign Out</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* Clearly Visible Logout Button */}
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Logout"
+              title="Logout of admin console"
+              className="px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-md border border-slate-300 hover:border-red-300 hover:bg-red-50 bg-white text-slate-700 hover:text-red-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
           </div>
         </header>
 
         {/* Workspace Main Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-[1400px] w-full mx-auto space-y-5">
           {/* Mobile Back to Dashboard Home Bar (shown on sub-modules) */}
           {activeTab !== 'overview' && (
-            <div className="lg:hidden flex items-center justify-between gap-2 pb-1">
+            <div className="lg:hidden flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => handleSelectNav('overview')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border border-slate-200 bg-white hover:border-[#0B1E3B] text-[#0B1E3B] text-xs font-semibold shadow-[0_1px_2px_rgba(11,30,59,0.04)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-md border border-slate-200 bg-white hover:border-[#0B1E3B] text-[#0B1E3B] text-xs font-semibold cursor-pointer"
               >
-                <ArrowLeft className="w-3.5 h-3.5 text-[#C99A3B]" />
+                <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
                 <span>Dashboard Home</span>
               </button>
-              <span className="text-[11px] font-medium text-slate-400 truncate">
-                {activeMeta.group}
+              <span className="text-[11px] font-medium text-slate-500 truncate">
+                {adminRoleLabel}
               </span>
             </div>
           )}
@@ -2731,9 +2707,9 @@ export default function AdminDashboard({
               <button
                 type="button"
                 onClick={openAddNoticeModal}
-                className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-4 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer"
               >
-                <Plus className="w-4 h-4 text-[#D8B25E]" />
+                <Plus className="w-4 h-4" />
                 <span>Add New Notice</span>
               </button>
             )}
@@ -2742,9 +2718,9 @@ export default function AdminDashboard({
               <button
                 type="button"
                 onClick={openAddDownloadModal}
-                className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-4 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer"
               >
-                <Plus className="w-4 h-4 text-[#D8B25E]" />
+                <Plus className="w-4 h-4" />
                 <span>Add New PDF</span>
               </button>
             )}
@@ -2755,17 +2731,17 @@ export default function AdminDashboard({
                   type="button"
                   onClick={handleSeedDefaultResources}
                   disabled={isSeeding}
-                  className="px-3.5 py-2.5 min-h-[42px] rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#0B1E3B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  className="px-3.5 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white hover:border-[#0B1E3B] text-[#0B1E3B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 cursor-pointer disabled:opacity-50"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#C99A3B]" />
+                  <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isSeeding ? 'animate-spin' : ''}`} />
                   <span>{isSeeding ? 'Syncing...' : 'Sync NCERT Defaults'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={openAddResourceModal}
-                  className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                  className="px-4 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 cursor-pointer"
                 >
-                  <Plus className="w-4 h-4 text-[#D8B25E]" />
+                  <Plus className="w-4 h-4" />
                   <span>Add New Resource</span>
                 </button>
               </div>
@@ -2775,9 +2751,9 @@ export default function AdminDashboard({
               <button
                 type="button"
                 onClick={openAddGalleryModal}
-                className="px-4 py-2.5 min-h-[42px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-4 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer"
               >
-                <Plus className="w-4 h-4 text-[#D8B25E]" />
+                <Plus className="w-4 h-4" />
                 <span>Add Photo / Album</span>
               </button>
             )}
@@ -2837,7 +2813,7 @@ export default function AdminDashboard({
           {/* ============================================================== */}
           {activeTab === 'notices' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+              <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
                 <SearchInput
                   value={noticeSearch}
                   onChange={(v) => {
@@ -2854,7 +2830,7 @@ export default function AdminDashboard({
                       setNoticePage(1);
                     }}
                     aria-label="Filter notices by category"
-                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700"
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-700"
                   >
                     <option value="All">All Categories</option>
                     <option value="Admissions">Admissions</option>
@@ -2864,7 +2840,7 @@ export default function AdminDashboard({
                     <option value="General">General</option>
                   </select>
 
-                  <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+                  <div className="inline-flex p-1 bg-slate-100 rounded-md">
                     {(['all', 'urgent', 'standard'] as const).map((mode) => (
                       <button
                         key={mode}
@@ -2873,7 +2849,7 @@ export default function AdminDashboard({
                           setNoticeFilterPriority(mode);
                           setNoticePage(1);
                         }}
-                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                        className={`px-2.5 py-1.5 rounded text-xs font-semibold capitalize cursor-pointer ${
                           noticeFilterPriority === mode
                             ? 'bg-white text-[#0B1E3B] shadow-2xs'
                             : 'text-slate-600 hover:text-[#0B1E3B]'
@@ -2886,7 +2862,7 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+              <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
                 {pagedNotices.length === 0 ? (
                   <EmptyState
                     icon={<Bell className="w-5 h-5" />}
@@ -3012,7 +2988,7 @@ export default function AdminDashboard({
           {/* ============================================================== */}
           {activeTab === 'downloads' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+              <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
                 <SearchInput
                   value={downloadSearch}
                   onChange={(v) => {
@@ -3029,7 +3005,7 @@ export default function AdminDashboard({
                       setDownloadPage(1);
                     }}
                     aria-label="Filter PDFs by category"
-                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700"
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-700"
                   >
                     <option value="All">All Categories</option>
                     <option value="Forms">Admission Forms</option>
@@ -3039,7 +3015,7 @@ export default function AdminDashboard({
                     <option value="General">General Information</option>
                   </select>
 
-                  <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+                  <div className="inline-flex p-1 bg-slate-100 rounded-md">
                     {(['all', 'published', 'draft'] as const).map((st) => (
                       <button
                         key={st}
@@ -3048,7 +3024,7 @@ export default function AdminDashboard({
                           setDownloadFilterStatus(st);
                           setDownloadPage(1);
                         }}
-                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                        className={`px-2.5 py-1.5 rounded text-xs font-semibold capitalize cursor-pointer ${
                           downloadFilterStatus === st
                             ? 'bg-white text-[#0B1E3B] shadow-2xs'
                             : 'text-slate-600 hover:text-[#0B1E3B]'
@@ -3061,7 +3037,7 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+              <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
                 {pagedDownloads.length === 0 ? (
                   <EmptyState
                     icon={<FileText className="w-5 h-5" />}
@@ -3201,7 +3177,7 @@ export default function AdminDashboard({
           {/* ============================================================== */}
           {activeTab === 'learningResources' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+              <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
                 <SearchInput
                   value={resAdminSearch}
                   onChange={(v) => {
@@ -3218,7 +3194,7 @@ export default function AdminDashboard({
                       setResourcePage(1);
                     }}
                     aria-label="Filter learning resources by class"
-                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700"
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-700"
                   >
                     <option value="All">All Classes</option>
                     <option value="Pre-Primary">Pre-Primary</option>
@@ -3229,7 +3205,7 @@ export default function AdminDashboard({
                     ))}
                   </select>
 
-                  <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+                  <div className="inline-flex p-1 bg-slate-100 rounded-md">
                     {(['all', 'published', 'draft'] as const).map((st) => (
                       <button
                         key={st}
@@ -3238,7 +3214,7 @@ export default function AdminDashboard({
                           setResAdminFilterStatus(st);
                           setResourcePage(1);
                         }}
-                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                        className={`px-2.5 py-1.5 rounded text-xs font-semibold capitalize cursor-pointer ${
                           resAdminFilterStatus === st
                             ? 'bg-white text-[#0B1E3B] shadow-2xs'
                             : 'text-slate-600 hover:text-[#0B1E3B]'
@@ -3251,7 +3227,7 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+              <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
                 {pagedResources.length === 0 ? (
                   <EmptyState
                     icon={<BookOpen className="w-5 h-5" />}
@@ -3289,7 +3265,7 @@ export default function AdminDashboard({
                                     rel="noopener noreferrer"
                                     className="text-[11px] text-[#0B1E3B] hover:underline inline-flex items-center gap-1 mt-0.5 max-w-xs truncate"
                                   >
-                                    <ExternalLink className="w-3 h-3 text-[#C99A3B] shrink-0" />
+                                    <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
                                     <span className="truncate">{item.officialSource || item.resourceUrl}</span>
                                   </a>
                                 </td>
@@ -3407,9 +3383,9 @@ export default function AdminDashboard({
           {activeTab === 'gallery' && (
             <div className="space-y-4">
               {/* Compact Visibility Control Row */}
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-[#0B1E3B]/5 text-[#0B1E3B] flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-md bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center shrink-0">
                     {settingsForm.campusLifeActive !== false ? (
                       <Eye className="w-4 h-4" />
                     ) : (
@@ -3434,14 +3410,14 @@ export default function AdminDashboard({
                 <button
                   type="button"
                   onClick={handleToggleCampusLifeSection}
-                  className="px-3.5 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white hover:border-[#0B1E3B] text-[#0B1E3B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3.5 py-2 min-h-[38px] rounded-md border border-slate-300 bg-white hover:border-[#0B1E3B] text-[#0B1E3B] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {settingsForm.campusLifeActive !== false ? 'Hide Gallery Section' : 'Show Gallery Section'}
                 </button>
               </div>
 
               {/* Search & Filter Toolbar */}
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+              <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
                 <SearchInput
                   value={gallerySearch}
                   onChange={(v) => {
@@ -3458,7 +3434,7 @@ export default function AdminDashboard({
                       setGalleryPage(1);
                     }}
                     aria-label="Filter gallery by category"
-                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700"
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-700"
                   >
                     <option value="All">All Categories</option>
                     <option value="Events">Events</option>
@@ -3469,7 +3445,7 @@ export default function AdminDashboard({
                     <option value="Celebrations">Celebrations</option>
                   </select>
 
-                  <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+                  <div className="inline-flex p-1 bg-slate-100 rounded-md">
                     {(['all', 'published', 'draft'] as const).map((st) => (
                       <button
                         key={st}
@@ -3478,7 +3454,7 @@ export default function AdminDashboard({
                           setGalleryFilterStatus(st);
                           setGalleryPage(1);
                         }}
-                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                        className={`px-2.5 py-1.5 rounded text-xs font-semibold capitalize cursor-pointer ${
                           galleryFilterStatus === st
                             ? 'bg-white text-[#0B1E3B] shadow-2xs'
                             : 'text-slate-600 hover:text-[#0B1E3B]'
@@ -3491,7 +3467,7 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+              <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
                 {pagedGallery.length === 0 ? (
                   <EmptyState
                     icon={<Camera className="w-5 h-5" />}
@@ -3594,132 +3570,259 @@ export default function AdminDashboard({
           )}
 
           {/* ============================================================== */}
-          {/* MODULE 6: STUDENTS & ACADEMIC RECORDS                          */}
+          {/* MODULE 6: ADMISSIONS (INQUIRIES + ENROLLED / ACADEMIC RECORDS) */}
           {/* ============================================================== */}
-          {activeTab === 'students' && (
-            <AdminStudentsSection
-              enrolledInquiries={enrolledInquiries}
-              studentResults={studentResults}
-              inquiriesLoading={inquiriesLoading}
-              resultsLoading={resultsLoading}
-              defaultSession={siteSettings.academicSession}
-              savingResult={savingResult}
-              onSaveResult={handleSaveStudentResult}
-              onRequestDeleteResult={requestDeleteStudentResult}
-              onUpdateInquiryStatus={handleUpdateInquiryStatus}
-              onDownloadSingleInquiry={handleDownloadSingleInquiry}
-            />
-          )}
-
-          {/* ============================================================== */}
-          {/* MODULE 7: ADMISSION INQUIRIES (COMMUNICATION)                  */}
-          {/* ============================================================== */}
-          {activeTab === 'inquiries' && (
+          {activeTab === 'admissions' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
-                  <SearchInput
-                    value={inquirySearch}
-                    onChange={(v) => {
-                      setInquirySearch(v);
-                      setInquiryPage(1);
-                    }}
-                    placeholder="Search student, parent, class, phone, or email..."
-                  />
-                  <div className="inline-flex p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
-                    {(['all', 'new', 'contacted', 'enrolled', 'archived'] as const).map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => {
-                          setInquiryFilter(st);
-                          setInquiryPage(1);
-                        }}
-                        className={`px-2.5 py-1.5 rounded-md text-xs font-semibold capitalize whitespace-nowrap cursor-pointer ${
-                          inquiryFilter === st
-                            ? 'bg-white text-[#0B1E3B] shadow-2xs'
-                            : 'text-slate-600 hover:text-[#0B1E3B]'
-                        }`}
-                      >
-                        {st}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
+              {/* Sub-Tab Switcher */}
+              <div
+                role="tablist"
+                aria-label="Admissions views"
+                className="bg-white rounded-lg border border-slate-200 p-1.5 flex flex-wrap gap-1"
+              >
                 <button
                   type="button"
-                  onClick={handleDownloadInquiriesCSV}
-                  disabled={filteredInquiries.length === 0}
-                  className="px-4 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
+                  role="tab"
+                  aria-selected={admissionsSubTab === 'inquiries'}
+                  onClick={() => setAdmissionsSubTab('inquiries')}
+                  className={`px-3.5 py-2 min-h-[38px] rounded-md text-xs font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                    admissionsSubTab === 'inquiries'
+                      ? 'bg-[#0B1E3B] text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B1E3B]'
+                  }`}
                 >
-                  <Download className="w-3.5 h-3.5 text-[#D8B25E]" />
-                  <span>Export CSV ({filteredInquiries.length})</span>
+                  Admission Enquiries ({activeInquiries.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={admissionsSubTab === 'students'}
+                  onClick={() => setAdmissionsSubTab('students')}
+                  className={`px-3.5 py-2 min-h-[38px] rounded-md text-xs font-semibold transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                    admissionsSubTab === 'students'
+                      ? 'bg-[#0B1E3B] text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B1E3B]'
+                  }`}
+                >
+                  Enrolled &amp; Academic Records ({enrolledInquiries.length + studentResults.length})
                 </button>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
-                {inquiriesLoading ? (
-                  <div className="p-6 space-y-3">
-                    {[1, 2, 3, 4].map((i) => (
-                      <div key={i} className="h-14 rounded-lg bg-slate-100 animate-pulse" />
-                    ))}
+              {admissionsSubTab === 'students' ? (
+                <AdminStudentsSection
+                  enrolledInquiries={enrolledInquiries}
+                  studentResults={studentResults}
+                  inquiriesLoading={inquiriesLoading}
+                  resultsLoading={resultsLoading}
+                  defaultSession={siteSettings.academicSession}
+                  savingResult={savingResult}
+                  onSaveResult={handleSaveStudentResult}
+                  onRequestDeleteResult={requestDeleteStudentResult}
+                  onUpdateInquiryStatus={handleUpdateInquiryStatus}
+                  onDownloadSingleInquiry={handleDownloadSingleInquiry}
+                />
+              ) : (
+                <div className="space-y-4">
+                  <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
+                      <SearchInput
+                        value={inquirySearch}
+                        onChange={(v) => {
+                          setInquirySearch(v);
+                          setInquiryPage(1);
+                        }}
+                        placeholder="Search student, parent, class, phone, or email..."
+                      />
+                      <div className="inline-flex p-1 bg-slate-100 rounded-md overflow-x-auto max-w-full">
+                        {(['all', 'new', 'contacted', 'enrolled', 'archived'] as const).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => {
+                              setInquiryFilter(st);
+                              setInquiryPage(1);
+                            }}
+                            className={`px-2.5 py-1.5 rounded text-xs font-semibold capitalize whitespace-nowrap cursor-pointer ${
+                              inquiryFilter === st
+                                ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                                : 'text-slate-600 hover:text-[#0B1E3B]'
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadInquiriesCSV}
+                      disabled={filteredInquiries.length === 0}
+                      className="px-4 py-2 min-h-[40px] rounded-md bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Export CSV ({filteredInquiries.length})</span>
+                    </button>
                   </div>
-                ) : pagedInquiries.length === 0 ? (
-                  <EmptyState
-                    icon={<Inbox className="w-5 h-5" />}
-                    title="No admission enquiries found"
-                    description="Enquiries submitted by parents on the public Admissions page will appear here in real time."
-                  />
-                ) : (
-                  <>
-                    {/* Desktop Table */}
-                    <div className="hidden md:block overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                            <th className="px-5 py-3">Applicant</th>
-                            <th className="px-4 py-3">Class &amp; Preferences</th>
-                            <th className="px-4 py-3">Guardian Contact</th>
-                            <th className="px-4 py-3">Status</th>
-                            <th className="px-5 py-3 text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-xs">
+
+                  <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+                    {inquiriesLoading ? (
+                      <div className="p-8 text-center text-xs text-slate-500">
+                        Loading admission enquiries from database...
+                      </div>
+                    ) : pagedInquiries.length === 0 ? (
+                      <EmptyState
+                        icon={<Inbox className="w-5 h-5" />}
+                        title="No admission enquiries found"
+                        description="Enquiries submitted by parents on the public Admissions page will appear here in real time."
+                      />
+                    ) : (
+                      <>
+                        {/* Desktop Table */}
+                        <div className="hidden md:block overflow-x-auto">
+                          <table className="w-full text-left border-collapse">
+                            <thead>
+                              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                                <th className="px-5 py-3">Applicant</th>
+                                <th className="px-4 py-3">Class &amp; Preferences</th>
+                                <th className="px-4 py-3">Guardian Contact</th>
+                                <th className="px-4 py-3">Status</th>
+                                <th className="px-5 py-3 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-xs">
+                              {pagedInquiries.map((inq) => (
+                                <tr key={inq.id} className="hover:bg-slate-50/70 transition-colors">
+                                  <td className="px-5 py-3.5 max-w-xs">
+                                    <div className="font-semibold text-slate-900">
+                                      {inq.studentName}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                                      {formatAdminTimestamp(inq.createdAt, 'Submitted')}
+                                    </div>
+                                    {inq.message && (
+                                      <p className="text-[11px] text-slate-500 line-clamp-1 mt-1 italic">
+                                        &ldquo;{inq.message}&rdquo;
+                                      </p>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3.5 whitespace-nowrap">
+                                    <div className="font-medium text-slate-800">
+                                      {inq.applyingForClass}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 mt-0.5">
+                                      {inq.preferredLanguage} · {inq.boardingType || 'Day Scholar'}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3.5">
+                                    <div className="font-medium text-slate-800">{inq.parentName}</div>
+                                    <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                                      <a
+                                        href={`tel:${inq.phone}`}
+                                        className="text-[#0B1E3B] font-semibold hover:underline"
+                                      >
+                                        {inq.phone}
+                                      </a>
+                                      {inq.email ? ` · ${inq.email}` : ''}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3.5 whitespace-nowrap">
+                                    <select
+                                      value={inq.status}
+                                      onChange={(e) =>
+                                        handleUpdateInquiryStatus(
+                                          inq.id,
+                                          e.target.value as AdmissionInquiryItem['status']
+                                        )
+                                      }
+                                      aria-label={`Status for ${inq.studentName}`}
+                                      className="px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-md bg-white cursor-pointer"
+                                    >
+                                      <option value="new">New</option>
+                                      <option value="contacted">Contacted</option>
+                                      <option value="enrolled">Enrolled</option>
+                                      <option value="archived">Archived</option>
+                                    </select>
+                                  </td>
+                                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadSingleInquiry(inq)}
+                                        className="px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Download className="w-3.5 h-3.5" />
+                                        <span>CSV</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => requestDeleteInquiry(inq)}
+                                        aria-label={`Delete enquiry for ${inq.studentName}`}
+                                        className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {/* Mobile Cards */}
+                        <div className="md:hidden divide-y divide-slate-100">
                           {pagedInquiries.map((inq) => (
-                            <tr key={inq.id} className="hover:bg-slate-50/70 transition-colors">
-                              <td className="px-5 py-3.5 max-w-xs">
-                                <div className="font-semibold text-slate-900">{inq.studentName}</div>
-                                <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-                                  {formatAdminTimestamp(inq.createdAt, 'Submitted')}
+                            <div key={inq.id} className="p-4 space-y-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <h4 className="font-semibold text-sm text-slate-900 truncate">
+                                    {inq.studentName}
+                                  </h4>
+                                  <p className="text-xs text-slate-500 mt-0.5">
+                                    {inq.applyingForClass} · {inq.preferredLanguage} ·{' '}
+                                    {inq.boardingType || 'Day Scholar'}
+                                  </p>
+                                </div>
+                                <StatusLabel
+                                  tone={
+                                    inq.status === 'new'
+                                      ? 'warning'
+                                      : inq.status === 'enrolled'
+                                      ? 'published'
+                                      : 'info'
+                                  }
+                                  label={inq.status.charAt(0).toUpperCase() + inq.status.slice(1)}
+                                />
+                              </div>
+
+                              <div className="text-xs text-slate-600 space-y-1">
+                                <p>
+                                  Parent:{' '}
+                                  <span className="font-medium text-slate-900">
+                                    {inq.parentName}
+                                  </span>
+                                </p>
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                  <a
+                                    href={`tel:${inq.phone}`}
+                                    className="inline-flex items-center gap-1 text-[#0B1E3B] font-semibold tabular-nums"
+                                  >
+                                    <Phone className="w-3.5 h-3.5 text-slate-500" />
+                                    <span>{inq.phone}</span>
+                                  </a>
+                                  {inq.email && (
+                                    <span className="text-slate-500 truncate">{inq.email}</span>
+                                  )}
                                 </div>
                                 {inq.message && (
-                                  <p className="text-[11px] text-slate-500 line-clamp-1 mt-1 italic">
+                                  <p className="text-xs text-slate-500 italic">
                                     &ldquo;{inq.message}&rdquo;
                                   </p>
                                 )}
-                              </td>
-                              <td className="px-4 py-3.5 whitespace-nowrap">
-                                <div className="font-medium text-slate-800">
-                                  {inq.applyingForClass}
-                                </div>
-                                <div className="text-[11px] text-slate-500 mt-0.5">
-                                  {inq.preferredLanguage} · {inq.boardingType || 'Day Scholar'}
-                                </div>
-                              </td>
-                              <td className="px-4 py-3.5">
-                                <div className="font-medium text-slate-800">{inq.parentName}</div>
-                                <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                                  <a
-                                    href={`tel:${inq.phone}`}
-                                    className="text-[#0B1E3B] font-semibold hover:underline"
-                                  >
-                                    {inq.phone}
-                                  </a>
-                                  {inq.email ? ` · ${inq.email}` : ''}
-                                </div>
-                              </td>
-                              <td className="px-4 py-3.5 whitespace-nowrap">
+                              </div>
+
+                              <div className="flex items-center gap-2 pt-1">
                                 <select
                                   value={inq.status}
                                   onChange={(e) =>
@@ -3728,167 +3831,53 @@ export default function AdminDashboard({
                                       e.target.value as AdmissionInquiryItem['status']
                                     )
                                   }
-                                  aria-label={`Status for ${inq.studentName}`}
-                                  className="px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white cursor-pointer"
+                                  className="flex-1 px-3 py-2 min-h-[40px] text-xs font-semibold border border-slate-300 rounded-md bg-white"
                                 >
                                   <option value="new">New</option>
                                   <option value="contacted">Contacted</option>
                                   <option value="enrolled">Enrolled</option>
                                   <option value="archived">Archived</option>
                                 </select>
-                              </td>
-                              <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDownloadSingleInquiry(inq)}
-                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span>CSV</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => requestDeleteInquiry(inq)}
-                                    aria-label={`Delete enquiry for ${inq.studentName}`}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadSingleInquiry(inq)}
+                                  className="px-3 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>CSV</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => requestDeleteInquiry(inq)}
+                                  aria-label={`Delete enquiry for ${inq.studentName}`}
+                                  className="px-3 py-2 min-h-[40px] rounded-md border border-red-200 bg-red-50 text-red-700 inline-flex items-center justify-center"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
                           ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {/* Mobile Cards */}
-                    <div className="md:hidden divide-y divide-slate-100">
-                      {pagedInquiries.map((inq) => (
-                        <div key={inq.id} className="p-4 space-y-2.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <h4 className="font-semibold text-sm text-slate-900 truncate">
-                                {inq.studentName}
-                              </h4>
-                              <p className="text-xs text-slate-500 mt-0.5">
-                                {inq.applyingForClass} · {inq.preferredLanguage} ·{' '}
-                                {inq.boardingType || 'Day Scholar'}
-                              </p>
-                            </div>
-                            <StatusLabel
-                              tone={
-                                inq.status === 'new'
-                                  ? 'warning'
-                                  : inq.status === 'enrolled'
-                                  ? 'published'
-                                  : 'info'
-                              }
-                              label={inq.status.charAt(0).toUpperCase() + inq.status.slice(1)}
-                            />
-                          </div>
-
-                          <div className="text-xs text-slate-600 space-y-1">
-                            <p>
-                              Parent: <span className="font-medium text-slate-900">{inq.parentName}</span>
-                            </p>
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                              <a
-                                href={`tel:${inq.phone}`}
-                                className="inline-flex items-center gap-1 text-[#0B1E3B] font-semibold tabular-nums"
-                              >
-                                <Phone className="w-3.5 h-3.5 text-[#C99A3B]" />
-                                <span>{inq.phone}</span>
-                              </a>
-                              {inq.email && <span className="text-slate-500 truncate">{inq.email}</span>}
-                            </div>
-                            {inq.message && (
-                              <p className="text-xs text-slate-500 italic">&ldquo;{inq.message}&rdquo;</p>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-2 pt-1">
-                            <select
-                              value={inq.status}
-                              onChange={(e) =>
-                                handleUpdateInquiryStatus(
-                                  inq.id,
-                                  e.target.value as AdmissionInquiryItem['status']
-                                )
-                              }
-                              className="flex-1 px-3 py-2 min-h-[40px] text-xs font-semibold border border-slate-300 rounded-lg bg-white"
-                            >
-                              <option value="new">New</option>
-                              <option value="contacted">Contacted</option>
-                              <option value="enrolled">Enrolled</option>
-                              <option value="archived">Archived</option>
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadSingleInquiry(inq)}
-                              className="px-3 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>CSV</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => requestDeleteInquiry(inq)}
-                              aria-label={`Delete enquiry for ${inq.studentName}`}
-                              className="px-3 py-2 min-h-[40px] rounded-lg border border-red-200 bg-red-50 text-red-700 inline-flex items-center justify-center"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
                         </div>
-                      ))}
-                    </div>
-                  </>
-                )}
+                      </>
+                    )}
 
-                <PaginationBar
-                  page={safeInquiryPage}
-                  pageSize={PAGE_SIZE}
-                  totalItems={filteredInquiries.length}
-                  onPageChange={setInquiryPage}
-                />
-              </div>
+                    <PaginationBar
+                      page={safeInquiryPage}
+                      pageSize={PAGE_SIZE}
+                      totalItems={filteredInquiries.length}
+                      onPageChange={setInquiryPage}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* ============================================================== */}
-          {/* MODULES 8–12: PROSPECTUS, RESULTS PORTAL, BUTTONS, SETTINGS    */}
+          {/* MODULE 7: WEBSITE SETTINGS HUB                                 */}
           {/* ============================================================== */}
-          {activeTab === 'publicInfo' && (
-            <AdminPublicInfoSection
-              settingsForm={settingsForm}
-              setSettingsForm={setSettingsForm}
-              onSaveSettings={handleSaveSettings}
-              savingSettings={savingSettings}
-            />
-          )}
-
-          {activeTab === 'resultPortal' && (
-            <AdminResultPortalSection
-              settingsForm={settingsForm}
-              setSettingsForm={setSettingsForm}
-              onSaveSettings={handleSaveSettings}
-              savingSettings={savingSettings}
-            />
-          )}
-
-          {activeTab === 'customButtons' && (
-            <AdminCustomButtonsSection
-              settingsForm={settingsForm}
-              setSettingsForm={setSettingsForm}
-              onSaveSettings={handleSaveSettings}
-              savingSettings={savingSettings}
-            />
-          )}
-
           {activeTab === 'settings' && (
-            <AdminGeneralSettingsSection
+            <AdminWebsiteSettingsHub
               settingsForm={settingsForm}
               setSettingsForm={setSettingsForm}
               onSaveSettings={handleSaveSettings}
@@ -3899,7 +3888,10 @@ export default function AdminDashboard({
             />
           )}
 
-          {activeTab === 'users' && (
+          {/* ============================================================== */}
+          {/* MODULE 8: ADMIN USERS (SUPER ADMIN ONLY)                       */}
+          {/* ============================================================== */}
+          {activeTab === 'users' && isSuperAdmin && (
             <AdminUsersSection
               isSuperAdmin={isSuperAdmin}
               managedStaffList={managedStaffList}
@@ -3921,89 +3913,115 @@ export default function AdminDashboard({
         subtitle="Published notices appear live on the public Notice Board and notification bell."
         onClose={() => setNoticeModalOpen(false)}
       >
-        <form onSubmit={handleSaveNotice} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Notice Headline *
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={160}
-              value={noticeTitle}
-              onChange={(e) => setNoticeTitle(e.target.value)}
-              placeholder="e.g. Admissions Schedule for Academic Session 2027-28"
-              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
-              <select
-                value={noticeCategory}
-                onChange={(e) => setNoticeCategory(e.target.value as NoticeItem['category'])}
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="Admissions">Admissions</option>
-                <option value="Academic">Academic</option>
-                <option value="Examinations">Examinations</option>
-                <option value="Events">Events</option>
-                <option value="General">General</option>
-              </select>
-            </div>
+        <form onSubmit={handleSaveNotice} noValidate className="space-y-5">
+          <FormSection
+            title="Notice Metadata"
+            description="Headline, announcement category, and display date shown on the circular."
+          >
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Date Display Label
+                Notice Headline *
               </label>
               <input
                 type="text"
-                maxLength={40}
-                value={noticeDateLabel}
-                onChange={(e) => setNoticeDateLabel(e.target.value)}
-                placeholder="e.g. October 2026"
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
+                maxLength={160}
+                value={noticeTitle}
+                onChange={(e) => {
+                  setNoticeTitle(e.target.value);
+                  clearModalError('noticeTitle');
+                }}
+                placeholder="e.g. Admissions Schedule for Academic Session 2027-28"
+                aria-invalid={Boolean(modalErrors.noticeTitle)}
+                className={`w-full px-3 py-2 min-h-[40px] text-sm border rounded-md focus:outline-none ${
+                  modalErrors.noticeTitle
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
               />
+              <FieldError message={modalErrors.noticeTitle} />
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Notice Details *
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
+                <select
+                  value={noticeCategory}
+                  onChange={(e) => setNoticeCategory(e.target.value as NoticeItem['category'])}
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:border-[#0B1E3B]"
+                >
+                  <option value="Admissions">Admissions</option>
+                  <option value="Academic">Academic</option>
+                  <option value="Examinations">Examinations</option>
+                  <option value="Events">Events</option>
+                  <option value="General">General</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Date Display Label
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={noticeDateLabel}
+                  onChange={(e) => setNoticeDateLabel(e.target.value)}
+                  placeholder="e.g. October 2026"
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1E3B]"
+                />
+              </div>
+            </div>
+          </FormSection>
+
+          <FormSection
+            title="Announcement Content & Priority"
+            description="Complete official message for parents and students."
+          >
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Notice Details *
+              </label>
+              <textarea
+                rows={5}
+                maxLength={2000}
+                value={noticeContent}
+                onChange={(e) => {
+                  setNoticeContent(e.target.value);
+                  clearModalError('noticeContent');
+                }}
+                placeholder="Enter complete notice announcement details..."
+                aria-invalid={Boolean(modalErrors.noticeContent)}
+                className={`w-full px-3 py-2 text-sm border rounded-md focus:outline-none ${
+                  modalErrors.noticeContent
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
+              />
+              <FieldError message={modalErrors.noticeContent} />
+            </div>
+
+            <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={noticeImportant}
+                onChange={(e) => setNoticeImportant(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span>Mark as Priority / Urgent Notice</span>
             </label>
-            <textarea
-              required
-              rows={5}
-              maxLength={2000}
-              value={noticeContent}
-              onChange={(e) => setNoticeContent(e.target.value)}
-              placeholder="Enter complete notice announcement details..."
-              className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
-
-          <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={noticeImportant}
-              onChange={(e) => setNoticeImportant(e.target.checked)}
-              className="w-4 h-4 rounded border-slate-300"
-            />
-            <span>Mark as Priority / Urgent Notice</span>
-          </label>
+          </FormSection>
 
           <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setNoticeModalOpen(false)}
-              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={savingNotice}
-              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              className="px-5 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold transition-colors duration-150 cursor-pointer disabled:opacity-50"
             >
               {savingNotice
                 ? 'Saving...'
@@ -4024,115 +4042,144 @@ export default function AdminDashboard({
         subtitle="Upload a PDF from your device or paste a verified document URL."
         onClose={() => setDownloadModalOpen(false)}
       >
-        <form onSubmit={handleSaveDownload} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Document Title *
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={160}
-              value={downloadTitle}
-              onChange={(e) => setDownloadTitle(e.target.value)}
-              placeholder="e.g. Class 1-10 Syllabus Guide (2027-28)"
-              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
-              <select
-                value={downloadCategory}
-                onChange={(e) =>
-                  setDownloadCategory(e.target.value as DownloadDocItem['category'])
-                }
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="Forms">Admission Forms</option>
-                <option value="Syllabus">Curriculum / Syllabus</option>
-                <option value="Calendar">Academic Calendar</option>
-                <option value="Hostel">Hostel Rules</option>
-                <option value="General">General Information</option>
-              </select>
-            </div>
+        <form onSubmit={handleSaveDownload} noValidate className="space-y-5">
+          <FormSection
+            title="Document Details"
+            description="Title, category classification, and displayed file size."
+          >
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                File Size Label
+                Document Title *
               </label>
               <input
                 type="text"
-                maxLength={40}
-                value={downloadSize}
-                onChange={(e) => setDownloadSize(e.target.value)}
-                placeholder="e.g. PDF · 450 KB"
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
+                maxLength={160}
+                value={downloadTitle}
+                onChange={(e) => {
+                  setDownloadTitle(e.target.value);
+                  clearModalError('downloadTitle');
+                }}
+                placeholder="e.g. Class 1-10 Syllabus Guide (2027-28)"
+                aria-invalid={Boolean(modalErrors.downloadTitle)}
+                className={`w-full px-3 py-2 min-h-[40px] text-sm border rounded-md focus:outline-none ${
+                  modalErrors.downloadTitle
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
+              />
+              <FieldError message={modalErrors.downloadTitle} />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
+                <select
+                  value={downloadCategory}
+                  onChange={(e) =>
+                    setDownloadCategory(e.target.value as DownloadDocItem['category'])
+                  }
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:border-[#0B1E3B]"
+                >
+                  <option value="Forms">Admission Forms</option>
+                  <option value="Syllabus">Curriculum / Syllabus</option>
+                  <option value="Calendar">Academic Calendar</option>
+                  <option value="Hostel">Hostel Rules</option>
+                  <option value="General">General Information</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  File Size Label
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={downloadSize}
+                  onChange={(e) => setDownloadSize(e.target.value)}
+                  placeholder="e.g. PDF · 450 KB"
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1E3B]"
+                />
+              </div>
+            </div>
+          </FormSection>
+
+          <FormSection
+            title="File Source"
+            description="Upload a PDF file (up to 15 MB) or link to a hosted document URL."
+          >
+            <div className="p-3.5 bg-slate-50 rounded-md border border-slate-200 space-y-2">
+              <label className="block text-xs font-semibold text-[#0B1E3B]">
+                Option A: Upload PDF from Device
+              </label>
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                onChange={handlePdfFileUpload}
+                className="block w-full text-xs text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#0B1E3B] file:text-white hover:file:bg-[#14305C] cursor-pointer"
               />
             </div>
-          </div>
 
-          <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
-            <label className="block text-xs font-semibold text-[#0B1E3B]">
-              Option A: Upload PDF from Device
-            </label>
-            <input
-              type="file"
-              accept=".pdf,application/pdf"
-              onChange={handlePdfFileUpload}
-              className="block w-full text-xs text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#0B1E3B] file:text-white hover:file:bg-[#14305C] cursor-pointer"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Option B: Document Web Link / URL
-            </label>
-            <input
-              type="text"
-              value={downloadUrl.startsWith('data:') ? 'Local PDF loaded from device' : downloadUrl}
-              onChange={(e) => setDownloadUrl(e.target.value)}
-              placeholder="https://... or leave as is if PDF uploaded above"
-              className="w-full px-3.5 py-2 min-h-[40px] text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Option B: Document Web Link / URL
+              </label>
               <input
-                type="checkbox"
-                checked={downloadActive}
-                onChange={(e) => setDownloadActive(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300"
+                type="text"
+                value={downloadUrl.startsWith('data:') ? 'Local PDF loaded from device' : downloadUrl}
+                onChange={(e) => {
+                  setDownloadUrl(e.target.value);
+                  clearModalError('downloadUrl');
+                }}
+                placeholder="https://... or leave as is if PDF uploaded above"
+                aria-invalid={Boolean(modalErrors.downloadUrl)}
+                className={`w-full px-3 py-2 min-h-[40px] text-xs font-mono border rounded-md focus:outline-none ${
+                  modalErrors.downloadUrl
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
               />
-              <span>Publish immediately (uncheck for Draft)</span>
-            </label>
-
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <span>Order:</span>
-              <input
-                type="number"
-                min={1}
-                max={1000}
-                value={downloadSortOrder}
-                onChange={(e) => setDownloadSortOrder(Number(e.target.value) || 1)}
-                className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
-              />
+              <FieldError message={modalErrors.downloadUrl} />
             </div>
-          </div>
+          </FormSection>
+
+          <FormSection title="Publishing Controls">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={downloadActive}
+                  onChange={(e) => setDownloadActive(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300"
+                />
+                <span>Publish immediately (uncheck for Draft)</span>
+              </label>
+
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span>Order:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={downloadSortOrder}
+                  onChange={(e) => setDownloadSortOrder(Number(e.target.value) || 1)}
+                  className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
+                />
+              </div>
+            </div>
+          </FormSection>
 
           <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setDownloadModalOpen(false)}
-              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={savingDownload}
-              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              className="px-5 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold transition-colors duration-150 cursor-pointer disabled:opacity-50"
             >
               {savingDownload
                 ? 'Saving...'
@@ -4154,177 +4201,206 @@ export default function AdminDashboard({
         onClose={() => setResourceModalOpen(false)}
         maxWidthClass="max-w-2xl"
       >
-        <form onSubmit={handleSaveResource} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Resource / Textbook Title *
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={200}
-              value={resTitle}
-              onChange={(e) => setResTitle(e.target.value)}
-              placeholder="e.g. Class 6 Curiosity (NCERT Science)"
-              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <form onSubmit={handleSaveResource} noValidate className="space-y-5">
+          <FormSection
+            title="Academic Classification"
+            description="Title, target grade level, subject, and study category."
+          >
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Class Level *
-              </label>
-              <select
-                value={resClassLevel}
-                onChange={(e) => setResClassLevel(e.target.value)}
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="All Classes">All Classes</option>
-                <option value="Pre-Primary">Pre-Primary</option>
-                {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Subject *</label>
-              <select
-                value={resSubject}
-                onChange={(e) => setResSubject(e.target.value)}
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="Mathematics">Mathematics</option>
-                <option value="Science">Science</option>
-                <option value="English">English</option>
-                <option value="Hindi">Hindi</option>
-                <option value="Social Science">Social Science</option>
-                <option value="EVS">EVS</option>
-                <option value="Sanskrit">Sanskrit</option>
-                <option value="AI & STEM">AI &amp; STEM</option>
-                <option value="General">General</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
-              <select
-                value={resCategory}
-                onChange={(e) =>
-                  setResCategory(e.target.value as LearningResourceItem['category'])
-                }
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="NCERT Textbooks">NCERT Textbooks</option>
-                <option value="Worksheets & Practice">Worksheets &amp; Practice</option>
-                <option value="CBSE Syllabus">CBSE Syllabus</option>
-                <option value="Sample Papers">Sample Papers</option>
-                <option value="Digital Interactive">Digital Interactive</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Official Source Name
+                Resource / Textbook Title *
               </label>
               <input
                 type="text"
-                maxLength={100}
-                value={resOfficialSource}
-                onChange={(e) => setResOfficialSource(e.target.value)}
-                placeholder="e.g. NCERT Portal, DIKSHA"
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
+                maxLength={200}
+                value={resTitle}
+                onChange={(e) => {
+                  setResTitle(e.target.value);
+                  clearModalError('resTitle');
+                }}
+                placeholder="e.g. Class 6 Curiosity (NCERT Science)"
+                aria-invalid={Boolean(modalErrors.resTitle)}
+                className={`w-full px-3 py-2 min-h-[40px] text-sm border rounded-md focus:outline-none ${
+                  modalErrors.resTitle
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
               />
+              <FieldError message={modalErrors.resTitle} />
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Resource URL *
-            </label>
-            <input
-              type="url"
-              required
-              value={resUrl}
-              onChange={(e) => setResUrl(e.target.value)}
-              placeholder="https://ncert.nic.in/textbook.php"
-              className="w-full px-3.5 py-2 min-h-[40px] text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-            <div className="flex items-center gap-1.5 flex-wrap mt-2">
-              <span className="text-[11px] text-slate-500 font-medium">Quick Fill:</span>
-              {[
-                { label: 'NCERT Portal', url: 'https://ncert.nic.in/textbook.php' },
-                { label: 'DIKSHA', url: 'https://diksha.gov.in/' },
-                { label: 'CBSE Academic', url: 'https://cbseacademic.nic.in/' },
-                { label: 'ePathshala', url: 'https://epathshala.nic.in/' },
-              ].map((s) => (
-                <button
-                  key={s.label}
-                  type="button"
-                  onClick={() => {
-                    setResUrl(s.url);
-                    setResOfficialSource(s.label);
-                  }}
-                  className="text-[11px] px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium cursor-pointer"
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Class Level *
+                </label>
+                <select
+                  value={resClassLevel}
+                  onChange={(e) => setResClassLevel(e.target.value)}
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:border-[#0B1E3B]"
                 >
-                  {s.label}
-                </button>
-              ))}
+                  <option value="All Classes">All Classes</option>
+                  <option value="Pre-Primary">Pre-Primary</option>
+                  {Array.from({ length: 10 }, (_, i) => `Class ${i + 1}`).map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Subject *</label>
+                <select
+                  value={resSubject}
+                  onChange={(e) => setResSubject(e.target.value)}
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:border-[#0B1E3B]"
+                >
+                  <option value="Mathematics">Mathematics</option>
+                  <option value="Science">Science</option>
+                  <option value="English">English</option>
+                  <option value="Hindi">Hindi</option>
+                  <option value="Social Science">Social Science</option>
+                  <option value="EVS">EVS</option>
+                  <option value="Sanskrit">Sanskrit</option>
+                  <option value="AI & STEM">AI &amp; STEM</option>
+                  <option value="General">General</option>
+                </select>
+              </div>
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Brief Description
-            </label>
-            <textarea
-              rows={3}
-              maxLength={1000}
-              value={resDescription}
-              onChange={(e) => setResDescription(e.target.value)}
-              placeholder="Summary of study guide or chapter coverage..."
-              className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
+                <select
+                  value={resCategory}
+                  onChange={(e) =>
+                    setResCategory(e.target.value as LearningResourceItem['category'])
+                  }
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:border-[#0B1E3B]"
+                >
+                  <option value="NCERT Textbooks">NCERT Textbooks</option>
+                  <option value="Worksheets & Practice">Worksheets &amp; Practice</option>
+                  <option value="CBSE Syllabus">CBSE Syllabus</option>
+                  <option value="Sample Papers">Sample Papers</option>
+                  <option value="Digital Interactive">Digital Interactive</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Official Source Name
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={resOfficialSource}
+                  onChange={(e) => setResOfficialSource(e.target.value)}
+                  placeholder="e.g. NCERT Portal, DIKSHA"
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1E3B]"
+                />
+              </div>
+            </div>
+          </FormSection>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+          <FormSection
+            title="Resource Link & Summary"
+            description="Official portal destination and brief chapter coverage notes."
+          >
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Resource URL *
+              </label>
               <input
-                type="checkbox"
-                checked={resActive}
-                onChange={(e) => setResActive(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300"
+                type="url"
+                value={resUrl}
+                onChange={(e) => {
+                  setResUrl(e.target.value);
+                  clearModalError('resUrl');
+                }}
+                placeholder="https://ncert.nic.in/textbook.php"
+                aria-invalid={Boolean(modalErrors.resUrl)}
+                className={`w-full px-3 py-2 min-h-[40px] text-xs font-mono border rounded-md focus:outline-none ${
+                  modalErrors.resUrl
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
               />
-              <span>Publish to Study Hub (uncheck for Draft)</span>
-            </label>
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <span>Order:</span>
-              <input
-                type="number"
-                min={1}
-                max={1000}
-                value={resSortOrder}
-                onChange={(e) => setResSortOrder(Number(e.target.value) || 1)}
-                className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
+              <FieldError message={modalErrors.resUrl} />
+              <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                <span className="text-[11px] text-slate-500 font-medium">Quick Fill:</span>
+                {[
+                  { label: 'NCERT Portal', url: 'https://ncert.nic.in/textbook.php' },
+                  { label: 'DIKSHA', url: 'https://diksha.gov.in/' },
+                  { label: 'CBSE Academic', url: 'https://cbseacademic.nic.in/' },
+                  { label: 'ePathshala', url: 'https://epathshala.nic.in/' },
+                ].map((s) => (
+                  <button
+                    key={s.label}
+                    type="button"
+                    onClick={() => {
+                      setResUrl(s.url);
+                      setResOfficialSource(s.label);
+                      clearModalError('resUrl');
+                    }}
+                    className="text-[11px] px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium cursor-pointer"
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Brief Description
+              </label>
+              <textarea
+                rows={3}
+                maxLength={1000}
+                value={resDescription}
+                onChange={(e) => setResDescription(e.target.value)}
+                placeholder="Summary of study guide or chapter coverage..."
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1E3B]"
               />
             </div>
-          </div>
+          </FormSection>
+
+          <FormSection title="Publishing Controls">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resActive}
+                  onChange={(e) => setResActive(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300"
+                />
+                <span>Publish to Study Hub (uncheck for Draft)</span>
+              </label>
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span>Order:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={resSortOrder}
+                  onChange={(e) => setResSortOrder(Number(e.target.value) || 1)}
+                  className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
+                />
+              </div>
+            </div>
+          </FormSection>
 
           <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setResourceModalOpen(false)}
-              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={savingResource}
-              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              className="px-5 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold transition-colors duration-150 cursor-pointer disabled:opacity-50"
             >
               {savingResource
                 ? 'Saving...'
@@ -4346,279 +4422,314 @@ export default function AdminDashboard({
         onClose={() => setGalleryModalOpen(false)}
         maxWidthClass="max-w-2xl"
       >
-        <form onSubmit={handleSaveGallery} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Photo / Event Title *
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={160}
-              value={galleryTitle}
-              onChange={(e) => setGalleryTitle(e.target.value)}
-              placeholder="e.g. AI Robotics & STEM Studio Exhibition"
-              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
-              <select
-                value={galleryCategory}
-                onChange={(e) => setGalleryCategory(e.target.value as GalleryItem['category'])}
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="Events">Events</option>
-                <option value="Facilities">Facilities</option>
-                <option value="Campus Life">Campus Life</option>
-                <option value="Sports">Sports</option>
-                <option value="Academic">Academic</option>
-                <option value="Celebrations">Celebrations</option>
-              </select>
-            </div>
+        <form onSubmit={handleSaveGallery} noValidate className="space-y-5">
+          <FormSection
+            title="Album Information"
+            description="Event headline, category, and display date."
+          >
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Date / Session Label
+                Photo / Event Title *
               </label>
               <input
                 type="text"
-                maxLength={60}
-                value={galleryDateLabel}
-                onChange={(e) => setGalleryDateLabel(e.target.value)}
-                placeholder="e.g. October 2026"
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
+                maxLength={160}
+                value={galleryTitle}
+                onChange={(e) => {
+                  setGalleryTitle(e.target.value);
+                  clearModalError('galleryTitle');
+                }}
+                placeholder="e.g. AI Robotics & STEM Studio Exhibition"
+                aria-invalid={Boolean(modalErrors.galleryTitle)}
+                className={`w-full px-3 py-2 min-h-[40px] text-sm border rounded-md focus:outline-none ${
+                  modalErrors.galleryTitle
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
               />
+              <FieldError message={modalErrors.galleryTitle} />
             </div>
-          </div>
 
-          {/* Display Mode Switch */}
-          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setGalleryType('single')}
-              className={`py-2 px-3 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                galleryType === 'single'
-                  ? 'bg-white text-[#0B1E3B] shadow-2xs'
-                  : 'text-slate-600 hover:text-[#0B1E3B]'
-              }`}
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-[#C99A3B]" />
-              <span>Single Photo</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setGalleryType('group');
-                if (galleryImageUrls.length < 2) {
-                  setGalleryImageUrls([galleryImageUrl || '', '', '']);
-                }
-              }}
-              className={`py-2 px-3 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                galleryType === 'group'
-                  ? 'bg-white text-[#0B1E3B] shadow-2xs'
-                  : 'text-slate-600 hover:text-[#0B1E3B]'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 text-[#C99A3B]" />
-              <span>Multi-Slide Album</span>
-            </button>
-          </div>
-
-          {galleryType === 'single' ? (
-            <div className="space-y-2.5 p-3.5 bg-slate-50 rounded-lg border border-slate-200">
-              <label className="block text-xs font-semibold text-[#0B1E3B]">
-                Direct Image URL *
-              </label>
-              <input
-                type="url"
-                required
-                value={galleryImageUrl}
-                onChange={(e) => setGalleryImageUrl(e.target.value)}
-                placeholder="https://i.ibb.co/..."
-                className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-              />
-              {galleryImageUrl && (
-                <div className="rounded-lg overflow-hidden border border-slate-200 bg-slate-100 h-36">
-                  <img
-                    src={galleryImageUrl}
-                    alt="Preview"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = SCHOOL_ASSETS.aiLab;
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-3 p-3.5 bg-slate-50 rounded-lg border border-slate-200">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#0B1E3B]">Album Slides (Up to 20)</span>
-                <button
-                  type="button"
-                  onClick={() => setGalleryImageUrls([...galleryImageUrls, ''])}
-                  className="text-xs font-semibold text-[#0B1E3B] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Category</label>
+                <select
+                  value={galleryCategory}
+                  onChange={(e) => setGalleryCategory(e.target.value as GalleryItem['category'])}
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:border-[#0B1E3B]"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Slide</span>
-                </button>
+                  <option value="Events">Events</option>
+                  <option value="Facilities">Facilities</option>
+                  <option value="Campus Life">Campus Life</option>
+                  <option value="Sports">Sports</option>
+                  <option value="Academic">Academic</option>
+                  <option value="Celebrations">Celebrations</option>
+                </select>
               </div>
-              <div className="space-y-2">
-                {galleryImageUrls.map((url, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span className="w-12 text-[11px] font-mono text-slate-500 shrink-0">
-                      #{idx + 1}
-                    </span>
-                    <input
-                      type="url"
-                      value={url}
-                      onChange={(e) => {
-                        const copy = [...galleryImageUrls];
-                        copy[idx] = e.target.value;
-                        setGalleryImageUrls(copy);
-                      }}
-                      placeholder={`https://... (Slide ${idx + 1})`}
-                      className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-                    />
-                    {galleryImageUrls.length > 2 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setGalleryImageUrls(galleryImageUrls.filter((_, i) => i !== idx))
-                        }
-                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                        aria-label={`Remove slide ${idx + 1}`}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-2 border-t border-slate-200">
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Bulk Paste Image URLs (one per line)
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Date / Session Label
                 </label>
-                <div className="flex gap-2">
-                  <textarea
-                    rows={2}
-                    value={galleryBulkUrls}
-                    onChange={(e) => setGalleryBulkUrls(e.target.value)}
-                    placeholder="https://...\nhttps://..."
-                    className="flex-1 p-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const lines = galleryBulkUrls
-                        .split('\n')
-                        .map((l) => l.trim())
-                        .filter(Boolean);
-                      if (lines.length > 0) {
-                        setGalleryImageUrls(lines);
-                        setPreviewSlideIdx(0);
-                      }
-                    }}
-                    className="px-3 py-1.5 bg-[#0B1E3B] text-white text-xs font-semibold rounded-lg shrink-0 cursor-pointer"
-                  >
-                    Apply
-                  </button>
-                </div>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={galleryDateLabel}
+                  onChange={(e) => setGalleryDateLabel(e.target.value)}
+                  placeholder="e.g. October 2026"
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1E3B]"
+                />
               </div>
+            </div>
+          </FormSection>
 
-              {galleryImageUrls.filter((u) => u.trim()).length > 0 && (
-                <div className="relative rounded-lg overflow-hidden h-36 bg-slate-900">
-                  <img
-                    src={
-                      galleryImageUrls.filter((u) => u.trim())[
-                        previewSlideIdx % galleryImageUrls.filter((u) => u.trim()).length
-                      ]
-                    }
-                    alt="Slide preview"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = SCHOOL_ASSETS.aiLab;
-                    }}
-                  />
+          <FormSection
+            title="Photography Media"
+            description="Choose a single featured photograph or a multi-slide event carousel."
+          >
+            {/* Display Mode Switch */}
+            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-md">
+              <button
+                type="button"
+                onClick={() => {
+                  setGalleryType('single');
+                  clearModalError('galleryMedia');
+                }}
+                className={`py-2 px-3 rounded text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  galleryType === 'single'
+                    ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                    : 'text-slate-600 hover:text-[#0B1E3B]'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
+                <span>Single Photo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGalleryType('group');
+                  clearModalError('galleryMedia');
+                  if (galleryImageUrls.length < 2) {
+                    setGalleryImageUrls([galleryImageUrl || '', '', '']);
+                  }
+                }}
+                className={`py-2 px-3 rounded text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  galleryType === 'group'
+                    ? 'bg-white text-[#0B1E3B] shadow-2xs'
+                    : 'text-slate-600 hover:text-[#0B1E3B]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 text-slate-500" />
+                <span>Multi-Slide Album</span>
+              </button>
+            </div>
+
+            {galleryType === 'single' ? (
+              <div className="space-y-2.5 p-3.5 bg-slate-50 rounded-md border border-slate-200">
+                <label className="block text-xs font-semibold text-[#0B1E3B]">
+                  Direct Image URL *
+                </label>
+                <input
+                  type="url"
+                  value={galleryImageUrl}
+                  onChange={(e) => {
+                    setGalleryImageUrl(e.target.value);
+                    clearModalError('galleryMedia');
+                  }}
+                  placeholder="https://i.ibb.co/..."
+                  aria-invalid={Boolean(modalErrors.galleryMedia)}
+                  className={`w-full px-3 py-2 text-xs font-mono bg-white border rounded-md focus:outline-none ${
+                    modalErrors.galleryMedia
+                      ? 'border-red-400 focus:border-red-600'
+                      : 'border-slate-300 focus:border-[#0B1E3B]'
+                  }`}
+                />
+                <FieldError message={modalErrors.galleryMedia} />
+                {galleryImageUrl && (
+                  <div className="rounded-md overflow-hidden border border-slate-200 bg-slate-100 h-36">
+                    <img
+                      src={galleryImageUrl}
+                      alt="Preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = SCHOOL_ASSETS.aiLab;
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3 p-3.5 bg-slate-50 rounded-md border border-slate-200">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0B1E3B]">Album Slides (Up to 20)</span>
                   <button
                     type="button"
-                    onClick={() => {
-                      const valid = galleryImageUrls.filter((u) => u.trim());
-                      setPreviewSlideIdx((prev) => (prev > 0 ? prev - 1 : valid.length - 1));
-                    }}
-                    aria-label="Previous slide"
-                    className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
+                    onClick={() => setGalleryImageUrls([...galleryImageUrls, ''])}
+                    className="text-xs font-semibold text-[#0B1E3B] hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const valid = galleryImageUrls.filter((u) => u.trim());
-                      setPreviewSlideIdx((prev) => (prev + 1) % valid.length);
-                    }}
-                    aria-label="Next slide"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
-                  >
-                    <ChevronRight className="w-4 h-4" />
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Slide</span>
                   </button>
                 </div>
-              )}
-            </div>
-          )}
+                <div className="space-y-2">
+                  {galleryImageUrls.map((url, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <span className="w-12 text-[11px] font-mono text-slate-500 shrink-0">
+                        #{idx + 1}
+                      </span>
+                      <input
+                        type="url"
+                        value={url}
+                        onChange={(e) => {
+                          const copy = [...galleryImageUrls];
+                          copy[idx] = e.target.value;
+                          setGalleryImageUrls(copy);
+                          clearModalError('galleryMedia');
+                        }}
+                        placeholder={`https://... (Slide ${idx + 1})`}
+                        className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                      />
+                      {galleryImageUrls.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGalleryImageUrls(galleryImageUrls.filter((_, i) => i !== idx))
+                          }
+                          className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                          aria-label={`Remove slide ${idx + 1}`}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <FieldError message={modalErrors.galleryMedia} />
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Caption</label>
-            <textarea
-              rows={2}
-              maxLength={300}
-              value={galleryDescription}
-              onChange={(e) => setGalleryDescription(e.target.value)}
-              placeholder="Short caption for parents and visitors..."
-              className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg"
-            />
-          </div>
+                <div className="pt-2 border-t border-slate-200">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Bulk Paste Image URLs (one per line)
+                  </label>
+                  <div className="flex gap-2">
+                    <textarea
+                      rows={2}
+                      value={galleryBulkUrls}
+                      onChange={(e) => setGalleryBulkUrls(e.target.value)}
+                      placeholder="https://...\nhttps://..."
+                      className="flex-1 p-2 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const lines = galleryBulkUrls
+                          .split('\n')
+                          .map((l) => l.trim())
+                          .filter(Boolean);
+                        if (lines.length > 0) {
+                          setGalleryImageUrls(lines);
+                          setPreviewSlideIdx(0);
+                          clearModalError('galleryMedia');
+                        }
+                      }}
+                      className="px-3 py-1.5 bg-[#0B1E3B] text-white text-xs font-semibold rounded-md shrink-0 cursor-pointer"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={galleryActive}
-                onChange={(e) => setGalleryActive(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300"
-              />
-              <span>Publish to Campus Gallery</span>
-            </label>
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <span>Order:</span>
-              <input
-                type="number"
-                min={1}
-                max={1000}
-                value={gallerySortOrder}
-                onChange={(e) => setGallerySortOrder(Number(e.target.value) || 1)}
-                className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
+                {galleryImageUrls.filter((u) => u.trim()).length > 0 && (
+                  <div className="relative rounded-md overflow-hidden h-36 bg-slate-900">
+                    <img
+                      src={
+                        galleryImageUrls.filter((u) => u.trim())[
+                          previewSlideIdx % galleryImageUrls.filter((u) => u.trim()).length
+                        ]
+                      }
+                      alt="Slide preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = SCHOOL_ASSETS.aiLab;
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const valid = galleryImageUrls.filter((u) => u.trim());
+                        setPreviewSlideIdx((prev) => (prev > 0 ? prev - 1 : valid.length - 1));
+                      }}
+                      aria-label="Previous slide"
+                      className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const valid = galleryImageUrls.filter((u) => u.trim());
+                        setPreviewSlideIdx((prev) => (prev + 1) % valid.length);
+                      }}
+                      aria-label="Next slide"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Caption</label>
+              <textarea
+                rows={2}
+                maxLength={300}
+                value={galleryDescription}
+                onChange={(e) => setGalleryDescription(e.target.value)}
+                placeholder="Short caption for parents and visitors..."
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1E3B]"
               />
             </div>
-          </div>
+          </FormSection>
+
+          <FormSection title="Publishing Controls">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={galleryActive}
+                  onChange={(e) => setGalleryActive(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300"
+                />
+                <span>Publish to Campus Gallery</span>
+              </label>
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span>Order:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={gallerySortOrder}
+                  onChange={(e) => setGallerySortOrder(Number(e.target.value) || 1)}
+                  className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded-md text-center"
+                />
+              </div>
+            </div>
+          </FormSection>
 
           <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setGalleryModalOpen(false)}
-              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={savingGallery}
-              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              className="px-5 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold transition-colors duration-150 cursor-pointer disabled:opacity-50"
             >
               {savingGallery
                 ? 'Saving...'
@@ -4639,68 +4750,91 @@ export default function AdminDashboard({
         subtitle="Creates a College Administration role profile in Firestore for Firebase Auth sign-in."
         onClose={() => setStaffModalOpen(false)}
       >
-        <form onSubmit={handleCreateCollegeAdmin} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Staff Full Name / Department *
+        <form onSubmit={handleCreateCollegeAdmin} noValidate className="space-y-5">
+          <FormSection
+            title="Administrator Identity"
+            description="Staff name, department, and authorized Firebase Authentication email or ID."
+          >
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Staff Full Name / Department *
+              </label>
+              <input
+                type="text"
+                maxLength={100}
+                value={newUserName}
+                onChange={(e) => {
+                  setNewUserName(e.target.value);
+                  clearModalError('staffName');
+                }}
+                placeholder="e.g. Digambar Singh (School Administration)"
+                aria-invalid={Boolean(modalErrors.staffName)}
+                className={`w-full px-3 py-2 min-h-[40px] text-sm border rounded-md focus:outline-none ${
+                  modalErrors.staffName
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
+              />
+              <FieldError message={modalErrors.staffName} />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Staff User ID or Email *
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={newUserEmail}
+                onChange={(e) => {
+                  setNewUserEmail(e.target.value);
+                  clearModalError('staffEmail');
+                }}
+                placeholder="e.g. digambar_singh or office@crownbridge.edu.in"
+                aria-invalid={Boolean(modalErrors.staffEmail)}
+                className={`w-full px-3 py-2 min-h-[40px] text-sm font-mono border rounded-md focus:outline-none ${
+                  modalErrors.staffEmail
+                    ? 'border-red-400 focus:border-red-600'
+                    : 'border-slate-300 focus:border-[#0B1E3B]'
+                }`}
+              />
+              <FieldError message={modalErrors.staffEmail} />
+            </div>
+          </FormSection>
+
+          <FormSection title="Access Status">
+            <div className="p-3 bg-slate-50 rounded-md border border-slate-200 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
+              <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+              <span>
+                Passwords are never stored in Firestore. Ensure the staff member&apos;s email account is registered in Firebase Authentication.
+              </span>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newUserActive}
+                onChange={(e) => setNewUserActive(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span>Account active (allow staff dashboard access)</span>
             </label>
-            <input
-              type="text"
-              required
-              maxLength={100}
-              value={newUserName}
-              onChange={(e) => setNewUserName(e.target.value)}
-              placeholder="e.g. Digambar Singh (School Administration)"
-              className="w-full px-3.5 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Staff User ID or Email *
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={120}
-              value={newUserEmail}
-              onChange={(e) => setNewUserEmail(e.target.value)}
-              placeholder="e.g. digambar_singh or office@crownbridge.edu.in"
-              className="w-full px-3.5 py-2 min-h-[40px] text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
-
-          <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
-            <Lock className="w-4 h-4 text-[#C99A3B] shrink-0 mt-0.5" />
-            <span>
-              Passwords are never stored in Firestore. Ensure the staff member&apos;s email account is registered in Firebase Authentication.
-            </span>
-          </div>
-
-          <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={newUserActive}
-              onChange={(e) => setNewUserActive(e.target.checked)}
-              className="w-4 h-4 rounded border-slate-300"
-            />
-            <span>Account active (allow staff dashboard access)</span>
-          </label>
+          </FormSection>
 
           <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setStaffModalOpen(false)}
-              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={userCreating}
-              className="px-5 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="px-5 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-50"
             >
-              <Check className="w-3.5 h-3.5 text-[#D8B25E]" />
+              <Check className="w-3.5 h-3.5" />
               <span>
                 {userCreating
                   ? 'Saving...'
@@ -4723,9 +4857,9 @@ export default function AdminDashboard({
               type="button"
               onClick={() => handleSelectNav('overview')}
               aria-label="Back to Dashboard Home"
-              className="lg:hidden h-11 px-3.5 rounded-full bg-white border border-slate-200 text-[#0B1E3B] shadow-lg hover:border-[#0B1E3B] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+              className="lg:hidden h-10 px-3.5 rounded-md bg-white border border-slate-300 text-[#0B1E3B] shadow-md hover:border-[#0B1E3B] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
             >
-              <Home className="w-4 h-4 text-[#C99A3B]" />
+              <Home className="w-4 h-4 text-slate-500" />
               <span>Home</span>
             </button>
           )}
@@ -4734,9 +4868,9 @@ export default function AdminDashboard({
             onClick={scrollToTop}
             aria-label="Back to top"
             title="Back to top"
-            className="h-11 px-3.5 rounded-full bg-[#0B1E3B] hover:bg-[#14305C] text-white border border-[#C99A3B]/50 shadow-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer"
+            className="h-10 px-3.5 rounded-md bg-[#0B1E3B] hover:bg-[#14305C] text-white border border-white/15 shadow-md inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer"
           >
-            <ArrowUp className="w-4 h-4 text-[#D8B25E]" />
+            <ArrowUp className="w-4 h-4" />
             <span>Top</span>
           </button>
         </div>

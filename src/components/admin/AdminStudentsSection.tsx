@@ -15,6 +15,8 @@ import {
 import {
   AdminModal,
   EmptyState,
+  FieldError,
+  FormSection,
   PaginationBar,
   SearchInput,
   StatusLabel,
@@ -48,6 +50,7 @@ interface AdminStudentsSectionProps {
   onRequestDeleteResult: (item: StudentResultItem) => void;
   onUpdateInquiryStatus: (id: string, status: AdmissionInquiryItem['status']) => void;
   onDownloadSingleInquiry: (inq: AdmissionInquiryItem) => void;
+  initialSubView?: 'enrolled' | 'results';
 }
 
 const PAGE_SIZE = 8;
@@ -91,13 +94,15 @@ export function AdminStudentsSection({
   onRequestDeleteResult,
   onUpdateInquiryStatus,
   onDownloadSingleInquiry,
+  initialSubView = 'enrolled',
 }: AdminStudentsSectionProps) {
-  const [subView, setSubView] = useState<'enrolled' | 'results'>('enrolled');
+  const [subView, setSubView] = useState<'enrolled' | 'results'>(initialSubView);
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('All');
   const [page, setPage] = useState(1);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [formState, setFormState] = useState<StudentResultFormInput>({
     id: null,
     rollNumber: '',
@@ -115,6 +120,7 @@ export function AdminStudentsSection({
   });
 
   const openAddResultModal = () => {
+    setFormErrors({});
     setFormState({
       id: null,
       rollNumber: '',
@@ -134,6 +140,7 @@ export function AdminStudentsSection({
   };
 
   const openEditResultModal = (item: StudentResultItem) => {
+    setFormErrors({});
     setFormState({
       id: item.id,
       rollNumber: item.rollNumber,
@@ -198,6 +205,28 @@ export function AdminStudentsSection({
 
   const handleSubmitResult = async (e: React.FormEvent) => {
     e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!formState.studentName.trim()) {
+      errs.studentName = 'Student full name is required.';
+    }
+    if (!formState.rollNumber.trim()) {
+      errs.rollNumber = 'Roll number is required.';
+    } else if (!/^[a-zA-Z0-9_-]+$/.test(formState.rollNumber.trim())) {
+      errs.rollNumber = 'Use only letters, numbers, hyphens, or underscores.';
+    }
+    if (!formState.examTitle.trim()) {
+      errs.examTitle = 'Examination title is required.';
+    }
+    if (!formState.session.trim()) {
+      errs.session = 'Academic session is required.';
+    }
+    if (!formState.remarks.trim()) {
+      errs.remarks = 'Teacher remarks are required.';
+    }
+
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
     const ok = await onSaveResult(formState);
     if (ok) {
       setModalOpen(false);
@@ -205,17 +234,17 @@ export function AdminStudentsSection({
   };
 
   return (
-    <div className="space-y-5">
-      {/* Sub-navigation & Action Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="inline-flex p-1 bg-slate-100 rounded-lg self-start">
+    <div className="space-y-4">
+      {/* Filter & View Bar */}
+      <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="inline-flex p-1 bg-slate-100 rounded-md self-start max-w-full overflow-x-auto">
           <button
             type="button"
             onClick={() => {
               setSubView('enrolled');
               setPage(1);
             }}
-            className={`px-3.5 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
               subView === 'enrolled'
                 ? 'bg-white text-[#0B1E3B] shadow-2xs'
                 : 'text-slate-600 hover:text-[#0B1E3B]'
@@ -229,13 +258,13 @@ export function AdminStudentsSection({
               setSubView('results');
               setPage(1);
             }}
-            className={`px-3.5 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
               subView === 'results'
                 ? 'bg-white text-[#0B1E3B] shadow-2xs'
                 : 'text-slate-600 hover:text-[#0B1E3B]'
             }`}
           >
-            Academic Result Records ({studentResults.length})
+            Academic Records ({studentResults.length})
           </button>
         </div>
 
@@ -259,7 +288,7 @@ export function AdminStudentsSection({
               setPage(1);
             }}
             aria-label="Filter by class"
-            className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:border-[#0B1E3B]"
+            className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-700 focus:outline-none focus:border-[#0B1E3B]"
           >
             <option value="All">All Classes</option>
             {CLASS_OPTIONS.map((cls) => (
@@ -273,29 +302,25 @@ export function AdminStudentsSection({
             <button
               type="button"
               onClick={openAddResultModal}
-              className="px-4 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus className="w-4 h-4 text-[#D8B25E]" />
+              <Plus className="w-4 h-4" />
               <span>Add Student Record</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Panel Content */}
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.04)]">
+      {/* Table / Card Container */}
+      <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(11,30,59,0.03)]">
         {subView === 'enrolled' ? (
           inquiriesLoading ? (
-            <div className="p-6 space-y-3">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-14 rounded-lg bg-slate-100 animate-pulse" />
-              ))}
-            </div>
+            <div className="p-6 text-xs text-slate-500">Loading enrolled students...</div>
           ) : pagedEnrolled.length === 0 ? (
             <EmptyState
               icon={<GraduationCap className="w-5 h-5" />}
               title="No enrolled students yet"
-              description="When an admission enquiry is marked as Enrolled in Communication > Admission Inquiries, the student automatically appears here."
+              description="When an admission enquiry is marked as Enrolled, the student automatically appears in this roster."
             />
           ) : (
             <>
@@ -305,7 +330,7 @@ export function AdminStudentsSection({
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <th className="px-5 py-3">Student</th>
-                      <th className="px-4 py-3">Class & Track</th>
+                      <th className="px-4 py-3">Class &amp; Track</th>
                       <th className="px-4 py-3">Guardian Contact</th>
                       <th className="px-4 py-3">Date</th>
                       <th className="px-5 py-3 text-right">Actions</th>
@@ -313,7 +338,7 @@ export function AdminStudentsSection({
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {pagedEnrolled.map((inq) => (
-                      <tr key={inq.id} className="hover:bg-slate-50/70 transition-colors">
+                      <tr key={inq.id} className="hover:bg-slate-50/70 transition-colors duration-150">
                         <td className="px-5 py-3.5">
                           <div className="font-semibold text-slate-900">{inq.studentName}</div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
@@ -347,7 +372,7 @@ export function AdminStudentsSection({
                                 )
                               }
                               aria-label={`Change status for ${inq.studentName}`}
-                              className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-lg bg-white cursor-pointer"
+                              className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-md bg-white cursor-pointer"
                             >
                               <option value="new">New</option>
                               <option value="contacted">Contacted</option>
@@ -357,7 +382,7 @@ export function AdminStudentsSection({
                             <button
                               type="button"
                               onClick={() => onDownloadSingleInquiry(inq)}
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" />
                               <span>CSV</span>
@@ -386,12 +411,14 @@ export function AdminStudentsSection({
                       <StatusLabel tone="published" label="Enrolled" />
                     </div>
                     <div className="text-xs text-slate-600 space-y-1">
-                      <p>Guardian: <span className="font-medium text-slate-800">{inq.parentName}</span></p>
+                      <p>
+                        Guardian: <span className="font-medium text-slate-800">{inq.parentName}</span>
+                      </p>
                       <a
                         href={`tel:${inq.phone}`}
                         className="inline-flex items-center gap-1 text-[#0B1E3B] font-semibold tabular-nums"
                       >
-                        <Phone className="w-3.5 h-3.5 text-[#C99A3B]" />
+                        <Phone className="w-3.5 h-3.5 text-slate-400" />
                         <span>{inq.phone}</span>
                       </a>
                     </div>
@@ -404,7 +431,7 @@ export function AdminStudentsSection({
                             e.target.value as AdmissionInquiryItem['status']
                           )
                         }
-                        className="flex-1 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 rounded-lg bg-white"
+                        className="flex-1 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 rounded-md bg-white"
                       >
                         <option value="new">New</option>
                         <option value="contacted">Contacted</option>
@@ -414,7 +441,7 @@ export function AdminStudentsSection({
                       <button
                         type="button"
                         onClick={() => onDownloadSingleInquiry(inq)}
-                        className="px-3.5 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                        className="px-3.5 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>CSV</span>
@@ -426,11 +453,7 @@ export function AdminStudentsSection({
             </>
           )
         ) : resultsLoading ? (
-          <div className="p-6 space-y-3">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-14 rounded-lg bg-slate-100 animate-pulse" />
-            ))}
-          </div>
+          <div className="p-6 text-xs text-slate-500">Loading academic records...</div>
         ) : pagedResults.length === 0 ? (
           <EmptyState
             icon={<FileSpreadsheet className="w-5 h-5" />}
@@ -446,8 +469,8 @@ export function AdminStudentsSection({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    <th className="px-5 py-3">Roll & Student</th>
-                    <th className="px-4 py-3">Class & Exam</th>
+                    <th className="px-5 py-3">Roll &amp; Student</th>
+                    <th className="px-4 py-3">Class &amp; Exam</th>
                     <th className="px-4 py-3">Foreign Language</th>
                     <th className="px-4 py-3 text-right">Score</th>
                     <th className="px-4 py-3">Grade</th>
@@ -456,7 +479,7 @@ export function AdminStudentsSection({
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {pagedResults.map((res) => (
-                    <tr key={res.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={res.id} className="hover:bg-slate-50/70 transition-colors duration-150">
                       <td className="px-5 py-3.5">
                         <div className="font-semibold text-slate-900">{res.studentName}</div>
                         <div className="font-mono text-[11px] text-slate-500 mt-0.5">
@@ -484,7 +507,7 @@ export function AdminStudentsSection({
                           <button
                             type="button"
                             onClick={() => openEditResultModal(res)}
-                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-[#0B1E3B] text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -492,7 +515,7 @@ export function AdminStudentsSection({
                           <button
                             type="button"
                             onClick={() => onRequestDeleteResult(res)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors duration-150 cursor-pointer"
                             aria-label={`Delete record for ${res.studentName}`}
                           >
                             <Trash2 className="w-4 h-4" />
@@ -520,7 +543,7 @@ export function AdminStudentsSection({
                     </div>
                     <StatusLabel tone="info" label={`Grade ${res.grade}`} />
                   </div>
-                  <div className="text-xs text-slate-600 flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg">
+                  <div className="text-xs text-slate-600 flex items-center justify-between bg-slate-50 px-3 py-2 rounded-md border border-slate-100">
                     <span>{res.examTitle}</span>
                     <span className="font-mono font-semibold text-[#0B1E3B] tabular-nums">
                       {res.totalMarks}/500 ({res.percentage}%)
@@ -530,7 +553,7 @@ export function AdminStudentsSection({
                     <button
                       type="button"
                       onClick={() => openEditResultModal(res)}
-                      className="flex-1 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                      className="flex-1 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Edit</span>
@@ -538,7 +561,7 @@ export function AdminStudentsSection({
                     <button
                       type="button"
                       onClick={() => onRequestDeleteResult(res)}
-                      className="px-3.5 py-2 min-h-[40px] rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                      className="px-3.5 py-2 min-h-[40px] rounded-md border border-red-200 bg-red-50 text-red-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Delete</span>
@@ -566,104 +589,123 @@ export function AdminStudentsSection({
         onClose={() => setModalOpen(false)}
         maxWidthClass="max-w-2xl"
       >
-        <form onSubmit={handleSubmitResult} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Student Full Name *
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={100}
-                value={formState.studentName}
-                onChange={(e) => setFormState({ ...formState, studentName: e.target.value })}
-                placeholder="e.g. Aarav Tamo"
-                className="w-full px-3 py-2 min-h-[40px] text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-              />
+        <form onSubmit={handleSubmitResult} noValidate className="space-y-5">
+          <FormSection title="Student & Assessment Details">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Student Full Name *
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={formState.studentName}
+                  onChange={(e) => {
+                    setFormState({ ...formState, studentName: e.target.value });
+                    if (formErrors.studentName) setFormErrors({ ...formErrors, studentName: '' });
+                  }}
+                  placeholder="e.g. Aarav Tamo"
+                  className={`w-full px-3 py-2 min-h-[40px] text-sm border rounded-md focus:outline-none focus:border-[#0B1E3B] ${
+                    formErrors.studentName ? 'border-red-400' : 'border-slate-300'
+                  }`}
+                />
+                <FieldError message={formErrors.studentName} />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Roll Number *
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={formState.rollNumber}
+                  onChange={(e) => {
+                    setFormState({ ...formState, rollNumber: e.target.value });
+                    if (formErrors.rollNumber) setFormErrors({ ...formErrors, rollNumber: '' });
+                  }}
+                  placeholder="e.g. CBIS-2027-014"
+                  className={`w-full px-3 py-2 min-h-[40px] text-sm font-mono border rounded-md focus:outline-none focus:border-[#0B1E3B] ${
+                    formErrors.rollNumber ? 'border-red-400' : 'border-slate-300'
+                  }`}
+                />
+                <FieldError message={formErrors.rollNumber} />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Roll Number (Letters, Numbers, - or _) *
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={40}
-                pattern="^[a-zA-Z0-9_\-]+$"
-                value={formState.rollNumber}
-                onChange={(e) => setFormState({ ...formState, rollNumber: e.target.value })}
-                placeholder="e.g. CBIS-2027-014"
-                className="w-full px-3 py-2 min-h-[40px] text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-              />
-            </div>
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Class *</label>
+                <select
+                  value={formState.className}
+                  onChange={(e) => setFormState({ ...formState, className: e.target.value })}
+                  className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-md bg-white"
+                >
+                  {CLASS_OPTIONS.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Class *</label>
-              <select
-                value={formState.className}
-                onChange={(e) => setFormState({ ...formState, className: e.target.value })}
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                {CLASS_OPTIONS.map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls}
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Examination Title *
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={formState.examTitle}
+                  onChange={(e) => {
+                    setFormState({ ...formState, examTitle: e.target.value });
+                    if (formErrors.examTitle) setFormErrors({ ...formErrors, examTitle: '' });
+                  }}
+                  className={`w-full px-3 py-2 min-h-[40px] text-xs border rounded-md ${
+                    formErrors.examTitle ? 'border-red-400' : 'border-slate-300'
+                  }`}
+                />
+                <FieldError message={formErrors.examTitle} />
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Examination Title *
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={100}
-                value={formState.examTitle}
-                onChange={(e) => setFormState({ ...formState, examTitle: e.target.value })}
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
-              />
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Session *</label>
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={formState.session}
+                  onChange={(e) => {
+                    setFormState({ ...formState, session: e.target.value });
+                    if (formErrors.session) setFormErrors({ ...formErrors, session: '' });
+                  }}
+                  className={`w-full px-3 py-2 min-h-[40px] text-xs border rounded-md ${
+                    formErrors.session ? 'border-red-400' : 'border-slate-300'
+                  }`}
+                />
+                <FieldError message={formErrors.session} />
+              </div>
             </div>
+          </FormSection>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Session *</label>
-              <input
-                type="text"
-                required
-                maxLength={20}
-                value={formState.session}
-                onChange={(e) => setFormState({ ...formState, session: e.target.value })}
-                className="w-full px-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-lg"
-              />
-            </div>
-          </div>
-
-          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#0B1E3B]">Subject Marks (Out of 100)</span>
-              <span className="text-xs font-mono font-semibold text-[#0B1E3B] tabular-nums">
-                Total: {liveTotalMarks}/500 · {livePercentage}% · Grade {liveGrade}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <FormSection
+            title="Subject Marks (Out of 100)"
+            description={`Live computation: Total ${liveTotalMarks}/500 · ${livePercentage}% · Grade ${liveGrade}`}
+          >
+            <div className="p-3.5 rounded-md bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">English</label>
                 <input
                   type="number"
                   min={0}
                   max={100}
-                  required
                   value={formState.englishMarks}
                   onChange={(e) =>
-                    setFormState({ ...formState, englishMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
+                    setFormState({
+                      ...formState,
+                      englishMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                    })
                   }
-                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
                 />
               </div>
               <div>
@@ -672,12 +714,14 @@ export function AdminStudentsSection({
                   type="number"
                   min={0}
                   max={100}
-                  required
                   value={formState.hindiMarks}
                   onChange={(e) =>
-                    setFormState({ ...formState, hindiMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
+                    setFormState({
+                      ...formState,
+                      hindiMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                    })
                   }
-                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
                 />
               </div>
               <div>
@@ -692,7 +736,7 @@ export function AdminStudentsSection({
                       foreignLanguage: e.target.value as 'German' | 'Japanese' | 'Korean',
                     })
                   }
-                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg min-h-[34px]"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md min-h-[34px]"
                 >
                   <option value="German">German</option>
                   <option value="Japanese">Japanese</option>
@@ -707,28 +751,32 @@ export function AdminStudentsSection({
                   type="number"
                   min={0}
                   max={100}
-                  required
                   value={formState.foreignLangMarks}
                   onChange={(e) =>
-                    setFormState({ ...formState, foreignLangMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
+                    setFormState({
+                      ...formState,
+                      foreignLangMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                    })
                   }
-                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
                 />
               </div>
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Math & Science
+                  Math &amp; Science
                 </label>
                 <input
                   type="number"
                   min={0}
                   max={100}
-                  required
                   value={formState.mathScienceMarks}
                   onChange={(e) =>
-                    setFormState({ ...formState, mathScienceMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
+                    setFormState({
+                      ...formState,
+                      mathScienceMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                    })
                   }
-                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
                 />
               </div>
               <div>
@@ -739,43 +787,52 @@ export function AdminStudentsSection({
                   type="number"
                   min={0}
                   max={100}
-                  required
                   value={formState.aiCurriculumMarks}
                   onChange={(e) =>
-                    setFormState({ ...formState, aiCurriculumMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
+                    setFormState({
+                      ...formState,
+                      aiCurriculumMarks: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                    })
                   }
-                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
                 />
               </div>
             </div>
-          </div>
+          </FormSection>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Teacher Remarks *
-            </label>
-            <textarea
-              rows={2}
-              required
-              maxLength={300}
-              value={formState.remarks}
-              onChange={(e) => setFormState({ ...formState, remarks: e.target.value })}
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1E3B]"
-            />
-          </div>
+          <FormSection title="Faculty Remarks">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Teacher Remarks *
+              </label>
+              <textarea
+                rows={2}
+                maxLength={300}
+                value={formState.remarks}
+                onChange={(e) => {
+                  setFormState({ ...formState, remarks: e.target.value });
+                  if (formErrors.remarks) setFormErrors({ ...formErrors, remarks: '' });
+                }}
+                className={`w-full px-3 py-2 text-xs border rounded-md focus:outline-none focus:border-[#0B1E3B] ${
+                  formErrors.remarks ? 'border-red-400' : 'border-slate-300'
+                }`}
+              />
+              <FieldError message={formErrors.remarks} />
+            </div>
+          </FormSection>
 
-          <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2.5">
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={savingResult}
-              className="px-4 py-2 min-h-[40px] rounded-lg bg-[#0B1E3B] hover:bg-[#14305C] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              className="px-5 py-2 min-h-[40px] rounded-md bg-[#C27803] hover:bg-[#A36302] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
               {savingResult ? 'Saving...' : formState.id ? 'Update Record' : 'Save Student Record'}
             </button>
