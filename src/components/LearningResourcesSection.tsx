@@ -132,7 +132,7 @@ export default function LearningResourcesSection({
   )}`;
 
   return (
-    <div className="bg-[#F7F6F0] min-h-screen font-sans">
+    <div className="bg-white min-h-screen text-[#343033] font-sans overflow-x-clip">
       <PageHeader
         breadcrumb="NCERT Learning Resources"
         eyebrow="Student & Parent Academic Resource Centre"
@@ -148,7 +148,7 @@ export default function LearningResourcesSection({
               href="https://ncert.nic.in/textbook.php"
               target="_blank"
               rel="noopener noreferrer"
-              className="bg-[#C5A46D] hover:bg-[#B8955C] text-[#10291D] font-semibold px-5 py-3 rounded-lg text-xs sm:text-sm transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap min-h-[44px]"
+              className="bg-white hover:bg-[#F4F4F4] text-[#651F2D] font-semibold px-5 py-2.5 rounded-sm text-xs sm:text-sm transition-colors inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap min-h-[44px]"
             >
               <BookOpen className="w-4 h-4" />
               <span>Official NCERT Textbooks Portal</span>
@@ -158,9 +158,9 @@ export default function LearningResourcesSection({
             <button
               type="button"
               onClick={() => setShowNcrtGuide(!showNcrtGuide)}
-              className="bg-[#1C3B2A] hover:bg-[#234834] text-white font-medium px-5 py-3 rounded-lg border border-white/15 text-xs sm:text-sm transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap min-h-[44px]"
+              className="bg-transparent hover:bg-white/10 text-white font-semibold px-5 py-2.5 rounded-sm border border-white/40 text-xs sm:text-sm transition-colors inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap min-h-[44px]"
             >
-              <HelpCircle className="w-4 h-4 text-[#C5A46D]" />
+              <HelpCircle className="w-4 h-4 text-white" />
               <span>
                 {showNcrtGuide ? 'Hide Portal Guide' : 'How to Access NCERT Chapters'}
               </span>
@@ -169,28 +169,28 @@ export default function LearningResourcesSection({
         }
       />
 
-      <div className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-12">
+      <div className="py-14 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-12">
         {/* Collapsible NCERT Step Guide */}
         {showNcrtGuide && (
-          <div className="bg-white border border-[#C5A46D] rounded-2xl p-6 sm:p-7 text-[#252B27] shadow-[0_8px_24px_rgba(16,41,29,0.06)]">
+          <div className="bg-[#F4F4F4] border border-[#651F2D] rounded-sm p-6 sm:p-7 text-[#343033]">
             <div className="flex items-start justify-between gap-4 mb-4">
-              <div className="flex items-center gap-2.5 font-display font-bold text-base text-[#10291D]">
-                <CheckCircle2 className="w-5 h-5 text-[#1C3B2A] shrink-0" />
+              <div className="flex items-center gap-2.5 font-display font-bold text-base text-[#651F2D]">
+                <CheckCircle2 className="w-5 h-5 text-[#651F2D] shrink-0" />
                 <span>How to Open or Download Any Book / Chapter on Official NCERT</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowNcrtGuide(false)}
-                className="text-xs text-[#252B27]/70 hover:text-[#10291D] font-semibold cursor-pointer"
+                className="text-xs text-[#5C575A] hover:text-[#651F2D] font-semibold cursor-pointer"
               >
                 Close ✕
               </button>
             </div>
 
-            <ol className="list-decimal list-inside space-y-2 text-xs sm:text-sm text-[#252B27]/85 ml-1 leading-relaxed">
+            <ol className="list-decimal list-inside space-y-2 text-xs sm:text-sm text-[#343033] ml-1 leading-relaxed">
               <li>
                 Click on <strong>Official NCERT Textbooks Portal</strong> (opens{' '}
-                <code className="font-mono text-xs bg-[#F7F6F0] px-1.5 py-0.5 rounded">
+                <code className="font-mono text-xs bg-white px-1.5 py-0.5 rounded-sm border border-[#E5E3E4]">
                   ncert.nic.in/textbook.php
                 </code>{' '}
                 in a new tab).
@@ -215,11 +215,11 @@ export default function LearningResourcesSection({
         {/* Official Education Gateways */}
         <Reveal>
           <section className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl sm:text-2xl font-display font-bold text-[#10291D]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-xl sm:text-2xl font-display font-bold text-[#651F2D]">
                 Trusted National Education Gateways
               </h2>
-              <span className="text-xs text-[#1C3B2A] font-medium uppercase tracking-[0.1em]">
+              <span className="text-xs text-[#651F2D] font-semibold uppercase tracking-[0.1em]">
                 Official Portals
               </span>
             </div>
@@ -262,19 +262,19 @@ export default function LearningResourcesSection({
                   href={p.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="bg-white hover:border-[#C5A46D] rounded-xl p-4 border border-[#DCE6D8] text-left transition-all group flex flex-col justify-between hover:shadow-[0_8px_20px_rgba(16,41,29,0.05)]"
+                  className="bg-[#F4F4F4] hover:border-[#651F2D] hover:bg-white rounded-sm p-4 border border-[#E5E3E4] text-left transition-colors group flex flex-col justify-between"
                 >
                   <div>
-                    <span className="block text-[11px] font-medium text-[#8E6F3E] mb-1">
+                    <span className="block text-[11px] font-semibold text-[#651F2D] mb-1">
                       {p.sub}
                     </span>
-                    <div className="font-display font-bold text-xs sm:text-sm text-[#10291D]">
+                    <div className="font-display font-bold text-xs sm:text-sm text-[#343033]">
                       {p.title}
                     </div>
                   </div>
-                  <div className="mt-3.5 pt-2.5 border-t border-[#DCE6D8]/70 flex items-center justify-between text-[11px] font-semibold text-[#1C3B2A] group-hover:text-[#10291D]">
+                  <div className="mt-3.5 pt-2.5 border-t border-[#E5E3E4] flex items-center justify-between text-[11px] font-semibold text-[#5C575A] group-hover:text-[#651F2D]">
                     <span>Open</span>
-                    <ExternalLink className="w-3 h-3 text-[#C5A46D]" />
+                    <ExternalLink className="w-3 h-3 text-[#651F2D]" />
                   </div>
                 </a>
               ))}
@@ -282,23 +282,23 @@ export default function LearningResourcesSection({
           </section>
         </Reveal>
 
-        {/* Filters & Search Control Bar */}
-        <section className="bg-white rounded-2xl p-5 sm:p-6 border border-[#DCE6D8] space-y-5">
+        {/* Filters & Search Control Bar — Wrapping Tabs with Zero Clipping */}
+        <section className="bg-[#F4F4F4] rounded-sm p-5 sm:p-6 border border-[#E5E3E4] space-y-5">
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#252B27]/50 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#5C575A] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by book name, subject, class, or topic..."
-                className="w-full pl-10 pr-16 py-2.5 rounded-lg border border-[#DCE6D8] bg-[#F7F6F0] text-sm text-[#252B27] placeholder-[#6E7872] focus:bg-white focus:border-[#10291D] focus:outline-none focus:ring-2 focus:ring-[#C5A46D]/45"
+                className="w-full pl-10 pr-16 py-2.5 rounded-sm border border-[#E5E3E4] bg-white text-sm text-[#343033] placeholder-[#7A7477] focus:border-[#651F2D] focus:outline-none focus:ring-2 focus:ring-[#651F2D]/20 min-h-[44px]"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#252B27]/70 hover:text-[#10291D] cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#5C575A] hover:text-[#651F2D] cursor-pointer"
                 >
                   Clear
                 </button>
@@ -308,7 +308,7 @@ export default function LearningResourcesSection({
             <div className="flex items-center gap-2.5">
               <label
                 htmlFor="lr-subject-select"
-                className="text-xs font-semibold text-[#252B27] shrink-0"
+                className="text-xs font-semibold text-[#343033] shrink-0"
               >
                 Subject:
               </label>
@@ -316,7 +316,7 @@ export default function LearningResourcesSection({
                 id="lr-subject-select"
                 value={selectedSubject}
                 onChange={(e) => setSelectedSubject(e.target.value)}
-                className="px-3.5 py-2.5 rounded-lg border border-[#DCE6D8] bg-[#F7F6F0] text-sm font-medium text-[#10291D] focus:bg-white focus:border-[#10291D] focus:outline-none focus:ring-2 focus:ring-[#C5A46D]/45"
+                className="flex-1 md:flex-none px-3.5 py-2.5 rounded-sm border border-[#E5E3E4] bg-white text-sm font-medium text-[#343033] focus:border-[#651F2D] focus:outline-none focus:ring-2 focus:ring-[#651F2D]/20 min-h-[44px]"
               >
                 {SUBJECT_OPTIONS.map((sub) => (
                   <option key={sub} value={sub}>
@@ -327,12 +327,12 @@ export default function LearningResourcesSection({
             </div>
           </div>
 
-          {/* Class Level Selector */}
+          {/* Class Level Selector — Wrapping Flex */}
           <div className="space-y-2">
-            <span className="text-[11px] font-semibold text-[#1C3B2A] uppercase tracking-[0.12em] block">
+            <span className="text-[11px] font-semibold text-[#651F2D] uppercase tracking-[0.12em] block">
               Filter By Class
             </span>
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               {CLASS_OPTIONS.map((cls) => {
                 const isSelected = selectedClass === cls;
                 return (
@@ -340,10 +340,10 @@ export default function LearningResourcesSection({
                     key={cls}
                     type="button"
                     onClick={() => setSelectedClass(cls)}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-sm text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer min-h-[38px] border ${
                       isSelected
-                        ? 'bg-[#10291D] text-white'
-                        : 'bg-[#F7F6F0] hover:bg-[#DCE6D8]/50 text-[#252B27]/80'
+                        ? 'bg-[#651F2D] text-white border-[#651F2D]'
+                        : 'bg-white border-[#E5E3E4] hover:border-[#651F2D] text-[#343033]'
                     }`}
                   >
                     {cls}
@@ -353,51 +353,53 @@ export default function LearningResourcesSection({
             </div>
           </div>
 
-          {/* Category Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-[#DCE6D8]/80 pt-4">
-            <span className="text-[11px] font-semibold text-[#1C3B2A] uppercase tracking-[0.12em] mr-2 shrink-0">
-              Type:
+          {/* Category Tabs — Wrapping Flex */}
+          <div className="space-y-2 border-t border-[#E5E3E4] pt-4">
+            <span className="text-[11px] font-semibold text-[#651F2D] uppercase tracking-[0.12em] block">
+              Resource Type
             </span>
-            {CATEGORY_OPTIONS.map((cat) => {
-              const isSelected = selectedCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#1C3B2A] text-white'
-                      : 'text-[#252B27]/80 hover:text-[#10291D] hover:bg-[#F7F6F0]'
-                  }`}
-                >
-                  {cat}
-                </button>
-              );
-            })}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {CATEGORY_OPTIONS.map((cat) => {
+                const isSelected = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`px-3.5 py-1.5 rounded-sm text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer min-h-[38px] border ${
+                      isSelected
+                        ? 'bg-[#651F2D] text-white border-[#651F2D]'
+                        : 'bg-white border-[#E5E3E4] text-[#343033] hover:border-[#651F2D] hover:text-[#651F2D]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
 
         {/* Results Count & Active Filters Indicator */}
-        <div className="flex items-center justify-between text-xs text-[#252B27]/75 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C575A] px-1">
           <div>
-            Showing <strong className="text-[#10291D]">{filteredList.length}</strong> resources
+            Showing <strong className="text-[#651F2D]">{filteredList.length}</strong> resources
             {selectedClass !== 'All Classes' && (
               <span>
                 {' '}
-                · Class: <strong className="text-[#10291D]">{selectedClass}</strong>
+                · Class: <strong className="text-[#343033]">{selectedClass}</strong>
               </span>
             )}
             {selectedSubject !== 'All Subjects' && (
               <span>
                 {' '}
-                · Subject: <strong className="text-[#10291D]">{selectedSubject}</strong>
+                · Subject: <strong className="text-[#343033]">{selectedSubject}</strong>
               </span>
             )}
             {selectedCategory !== 'All' && (
               <span>
                 {' '}
-                · Category: <strong className="text-[#10291D]">{selectedCategory}</strong>
+                · Category: <strong className="text-[#343033]">{selectedCategory}</strong>
               </span>
             )}
           </div>
@@ -414,7 +416,7 @@ export default function LearningResourcesSection({
                 setSelectedCategory('All');
                 setSearchQuery('');
               }}
-              className="text-[#1C3B2A] hover:text-[#10291D] font-semibold underline underline-offset-4 cursor-pointer"
+              className="text-[#651F2D] hover:text-[#4E1622] font-semibold underline underline-offset-4 cursor-pointer"
             >
               Reset All Filters
             </button>
@@ -434,26 +436,26 @@ export default function LearningResourcesSection({
               return (
                 <article
                   key={item.id}
-                  className="bg-white rounded-2xl border border-[#DCE6D8] hover:border-[#C5A46D] transition-all p-6 flex flex-col justify-between hover:shadow-[0_10px_28px_rgba(16,41,29,0.06)]"
+                  className="bg-white rounded-sm border border-[#E5E3E4] hover:border-[#651F2D] transition-colors p-6 flex flex-col justify-between"
                 >
                   <div>
-                    <div className="text-[11px] font-semibold text-[#8E6F3E] mb-2">
+                    <div className="text-[11px] font-semibold text-[#651F2D] mb-2">
                       {item.classLevel} · {item.subject} · {item.category}
                     </div>
 
-                    <h3 className="font-display font-bold text-base text-[#10291D] mb-2 leading-snug">
+                    <h3 className="font-display font-bold text-base text-[#343033] mb-2 leading-snug">
                       {item.title}
                     </h3>
 
-                    <p className="text-[#252B27]/80 text-xs sm:text-[13.5px] line-clamp-3 leading-relaxed mb-5">
+                    <p className="text-[#5C575A] text-xs sm:text-[13.5px] line-clamp-3 leading-relaxed mb-5">
                       {item.description}
                     </p>
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between text-[11px] text-[#252B27]/70 pt-3.5 border-t border-[#DCE6D8]/80 mb-3.5">
+                    <div className="flex items-center justify-between text-[11px] text-[#5C575A] pt-3.5 border-t border-[#E5E3E4] mb-3.5">
                       <span className="inline-flex items-center gap-1.5 font-medium truncate pr-2">
-                        <Award className="w-3.5 h-3.5 text-[#C5A46D] shrink-0" />
+                        <Award className="w-3.5 h-3.5 text-[#651F2D] shrink-0" />
                         <span className="truncate">
                           {item.officialSource || 'Official NCERT / CBSE'}
                         </span>
@@ -461,13 +463,13 @@ export default function LearningResourcesSection({
                       <button
                         type="button"
                         onClick={() => handleCopyLink(item)}
-                        className="text-[#252B27]/70 hover:text-[#10291D] p-1 rounded hover:bg-[#F7F6F0] transition-colors inline-flex items-center gap-1 text-[11px] shrink-0 cursor-pointer"
+                        className="text-[#5C575A] hover:text-[#651F2D] p-1 rounded-sm hover:bg-[#F4F4F4] transition-colors inline-flex items-center gap-1 text-[11px] shrink-0 cursor-pointer"
                         title="Copy direct resource link"
                       >
                         {copiedId === item.id ? (
                           <>
-                            <CheckCircle2 className="w-3 h-3 text-[#1C3B2A]" />
-                            <span className="text-[#1C3B2A] font-semibold">Copied</span>
+                            <CheckCircle2 className="w-3 h-3 text-[#651F2D]" />
+                            <span className="text-[#651F2D] font-semibold">Copied</span>
                           </>
                         ) : (
                           <>
@@ -485,7 +487,7 @@ export default function LearningResourcesSection({
                       download={
                         isInternalAsset ? item.title.replace(/\s+/g, '_') : undefined
                       }
-                      className="w-full bg-[#10291D] hover:bg-[#1C3B2A] text-white py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer min-h-[42px]"
+                      className="w-full bg-[#651F2D] hover:bg-[#4E1622] text-white py-2.5 px-4 rounded-sm text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer min-h-[44px]"
                     >
                       <span>
                         {isInternalAsset
@@ -493,9 +495,9 @@ export default function LearningResourcesSection({
                           : 'Open Official Resource'}
                       </span>
                       {isInternalAsset ? (
-                        <Download className="w-3.5 h-3.5 text-[#C5A46D]" />
+                        <Download className="w-3.5 h-3.5 text-white" />
                       ) : (
-                        <ExternalLink className="w-3.5 h-3.5 text-[#C5A46D]" />
+                        <ExternalLink className="w-3.5 h-3.5 text-white" />
                       )}
                     </a>
                   </div>
@@ -504,12 +506,12 @@ export default function LearningResourcesSection({
             })}
           </div>
         ) : (
-          <div className="bg-white rounded-2xl p-12 text-center border border-[#DCE6D8]">
-            <BookOpen className="w-10 h-10 text-[#1C3B2A]/50 mx-auto mb-3" />
-            <h3 className="text-base font-display font-bold text-[#10291D] mb-1">
+          <div className="bg-[#F4F4F4] rounded-sm p-10 sm:p-12 text-center border border-[#E5E3E4]">
+            <BookOpen className="w-9 h-9 text-[#651F2D]/60 mx-auto mb-3" />
+            <h3 className="text-base font-display font-bold text-[#651F2D] mb-1">
               No matching resources found
             </h3>
-            <p className="text-xs sm:text-sm text-[#252B27]/75 max-w-md mx-auto mb-5">
+            <p className="text-xs sm:text-sm text-[#5C575A] max-w-md mx-auto mb-5">
               Try selecting &ldquo;All Classes&rdquo; or clearing the search query to see all
               verified textbooks and curriculum guides.
             </p>
@@ -521,7 +523,7 @@ export default function LearningResourcesSection({
                 setSelectedCategory('All');
                 setSearchQuery('');
               }}
-              className="px-5 py-2.5 bg-[#10291D] hover:bg-[#1C3B2A] text-white rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+              className="px-5 py-2.5 bg-[#651F2D] hover:bg-[#4E1622] text-white rounded-sm text-xs font-semibold cursor-pointer transition-colors min-h-[44px]"
             >
               Reset Filters
             </button>
@@ -529,15 +531,15 @@ export default function LearningResourcesSection({
         )}
 
         {/* Important Parent Verification Note */}
-        <div className="bg-white border border-[#DCE6D8] p-6 sm:p-7 rounded-2xl space-y-2 text-xs sm:text-sm text-[#252B27]/85">
-          <p className="font-display font-bold text-[#10291D] text-base">
+        <div className="bg-[#F4F4F4] border border-[#E5E3E4] p-6 sm:p-7 rounded-sm space-y-2 text-xs sm:text-sm text-[#343033]">
+          <p className="font-display font-bold text-[#651F2D] text-base">
             Important Information for Parents &amp; Students
           </p>
-          <p className="leading-relaxed">
+          <p className="leading-relaxed text-[#5C575A]">
             · All NCERT textbooks are published by the National Council of Educational Research
             and Training (NCERT) and updated for the National Curriculum Framework (NCF 2023).
           </p>
-          <p className="leading-relaxed">
+          <p className="leading-relaxed text-[#5C575A]">
             · Crownbridge International School follows CBSE syllabus guidelines. Contact our
             academic office to confirm prescribed editions for your child&apos;s section.
           </p>
@@ -545,23 +547,23 @@ export default function LearningResourcesSection({
 
         {/* Academic Helpdesk Strip */}
         <Reveal>
-          <div className="bg-[#10291D] text-white rounded-2xl border border-[#C5A46D]/30 p-7 sm:p-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
+          <div className="bg-[#651F2D] text-white rounded-sm p-7 sm:p-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
             <div className="space-y-1.5">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#C5A46D]">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/75">
                 Academic Office Support
               </p>
               <h3 className="font-display font-bold text-xl text-white">
                 Need help finding prescribed books or study kits?
               </h3>
-              <p className="text-xs sm:text-sm text-[#DCE6D8]/85 max-w-xl leading-relaxed">
+              <p className="text-xs sm:text-sm text-white/85 max-w-xl leading-relaxed">
                 Our academic coordinators can assist parents with textbook editions, notebook
                 lists, and foreign language materials.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-3 shrink-0 w-full lg:w-auto">
               <a
                 href={formatTelHref(schoolPhone)}
-                className="px-4 py-2.5 rounded-lg bg-[#C5A46D] hover:bg-[#B8955C] text-[#10291D] font-semibold text-xs inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap min-h-[42px]"
+                className="px-4 py-2.5 rounded-sm bg-white hover:bg-[#F4F4F4] text-[#651F2D] font-semibold text-xs inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap min-h-[44px]"
               >
                 <Phone className="w-3.5 h-3.5" />
                 <span>Call Desk ({schoolPhone})</span>
@@ -570,19 +572,19 @@ export default function LearningResourcesSection({
                 href={whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-4 py-2.5 rounded-lg bg-[#1C3B2A] hover:bg-[#234834] border border-white/15 text-white font-medium text-xs inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap min-h-[42px]"
+                className="px-4 py-2.5 rounded-sm bg-transparent hover:bg-white/10 border border-white/40 text-white font-semibold text-xs inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap min-h-[44px]"
               >
-                <MessageCircle className="w-3.5 h-3.5 text-[#C5A46D]" />
+                <MessageCircle className="w-3.5 h-3.5 text-white" />
                 <span>WhatsApp</span>
               </a>
               {onNavigateToAdmissions && (
                 <button
                   type="button"
                   onClick={onNavigateToAdmissions}
-                  className="px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-h-[42px]"
+                  className="px-4 py-2.5 rounded-sm bg-white/15 hover:bg-white/25 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-h-[44px]"
                 >
                   <span>Admissions</span>
-                  <ChevronRight className="w-3.5 h-3.5 text-[#C5A46D]" />
+                  <ChevronRight className="w-3.5 h-3.5 text-white" />
                 </button>
               )}
             </div>

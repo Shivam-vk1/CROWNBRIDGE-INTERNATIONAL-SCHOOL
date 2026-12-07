@@ -1,38 +1,68 @@
 @import "tailwindcss";
 
+@theme {
+  --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
 @layer base {
   :root {
-    --font-display: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-
-    /* Crownbridge Luxury Brand Colour System */
-    --cb-forest: #10291D;
-    --cb-royal: #1C3B2A;
-    --cb-gold: #C5A46D;
-    --cb-ivory: #F7F6F0;
+    /* Crownbridge Burgundy & White Institutional Palette (Default: Red/Burgundy) */
+    --cb-burgundy: #651F2D;
+    --cb-burgundy-hover: #4E1622;
     --cb-white: #FFFFFF;
-    --cb-charcoal: #252B27;
-    --cb-sage: #DCE6D8;
+    --cb-light-grey: #F4F4F4;
+    --cb-charcoal: #343033;
+    --cb-muted: #5C575A;
+    --cb-border: #E5E3E4;
+
+    /* Refined Institutional Motion Tokens */
+    --cb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --cb-ease-interactive: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --cb-dur-hover: 240ms;
+    --cb-dur-enter: 480ms;
   }
 
   html {
     font-family: var(--font-sans);
-    scroll-behavior: smooth;
+    scroll-behavior: auto;
+    scroll-padding-top: 92px;
     color: var(--cb-charcoal);
-    background-color: var(--cb-ivory);
+    background-color: var(--cb-white);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: clip;
   }
 
   body {
-    overflow-x: hidden;
-    background-color: var(--cb-ivory);
+    font-family: var(--font-sans);
+    overflow-x: clip;
+    background-color: var(--cb-white);
     color: var(--cb-charcoal);
+    transition: background-color 220ms ease, color 220ms ease;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  button, input, select, textarea {
+    font-family: inherit;
+  }
+
+  /* Consistent accessible keyboard focus states without visual clutter on click */
+  a:focus-visible,
+  button:focus-visible,
+  [role="button"]:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--cb-burgundy);
+    outline-offset: 2px;
   }
 
   .tabular-nums {
@@ -40,13 +70,368 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
+/* Keep the school crest badge clean white in all themes so the crest image blends seamlessly */
+.cb-crest-badge {
+  background-color: #FFFFFF !important;
+}
+
+/* ==========================================================================
+   THEME 2: PURE WHITE & CHARCOAL (Clean Monochrome Light Theme)
+   ========================================================================== */
+html[data-theme="light"] {
+  --cb-burgundy: #232226;
+  --cb-burgundy-hover: #121114;
+  --cb-white: #FFFFFF;
+  --cb-light-grey: #F6F6F7;
+  --cb-charcoal: #1E1D20;
+  --cb-muted: #58565C;
+  --cb-border: #E4E4E7;
+  color-scheme: light;
+}
+
+html[data-theme="light"] .bg-\[\#651F2D\] {
+  background-color: #232226 !important;
+}
+
+html[data-theme="light"] .hover\:bg-\[\#4E1622\]:hover,
+html[data-theme="light"] .bg-\[\#4E1622\] {
+  background-color: #111013 !important;
+}
+
+html[data-theme="light"] .hover\:bg-\[\#651F2D\]:hover {
+  background-color: #232226 !important;
+}
+
+html[data-theme="light"] .text-\[\#651F2D\],
+html[data-theme="light"] .hover\:text-\[\#651F2D\]:hover,
+html[data-theme="light"] .group:hover .group-hover\:text-\[\#651F2D\] {
+  color: #1D1C20 !important;
+}
+
+html[data-theme="light"] .border-\[\#651F2D\],
+html[data-theme="light"] .hover\:border-\[\#651F2D\]:hover,
+html[data-theme="light"] .focus\:border-\[\#651F2D\]:focus,
+html[data-theme="light"] .group:hover .group-hover\:border-\[\#651F2D\] {
+  border-color: #232226 !important;
+}
+
+html[data-theme="light"] .border-\[\#4E1622\] {
+  border-color: #151418 !important;
+}
+
+html[data-theme="light"] .after\:bg-\[\#651F2D\]::after {
+  background-color: #232226 !important;
+}
+
+html[data-theme="light"] .group:hover .group-hover\:bg-\[\#651F2D\] {
+  background-color: #232226 !important;
+}
+
+/* ==========================================================================
+   THEME 2B: DEEP FOREST GREEN & WHITE (Institutional Emerald Theme)
+   ========================================================================== */
+html[data-theme="green"] {
+  --cb-burgundy: #19382C;
+  --cb-burgundy-hover: #11281F;
+  --cb-white: #FFFFFF;
+  --cb-light-grey: #F3F6F4;
+  --cb-charcoal: #222B27;
+  --cb-muted: #52615A;
+  --cb-border: #DCE4DF;
+  color-scheme: light;
+}
+
+html[data-theme="green"] .bg-\[\#F4F4F4\],
+html[data-theme="green"] .hover\:bg-\[\#F4F4F4\]:hover {
+  background-color: #F3F6F4 !important;
+}
+
+html[data-theme="green"] .bg-\[\#651F2D\] {
+  background-color: #19382C !important;
+}
+
+html[data-theme="green"] .hover\:bg-\[\#4E1622\]:hover,
+html[data-theme="green"] .bg-\[\#4E1622\] {
+  background-color: #11281F !important;
+}
+
+html[data-theme="green"] .hover\:bg-\[\#651F2D\]:hover,
+html[data-theme="green"] .group:hover .group-hover\:bg-\[\#651F2D\] {
+  background-color: #19382C !important;
+}
+
+html[data-theme="green"] .text-\[\#651F2D\],
+html[data-theme="green"] .hover\:text-\[\#651F2D\]:hover,
+html[data-theme="green"] .group:hover .group-hover\:text-\[\#651F2D\] {
+  color: #19382C !important;
+}
+
+html[data-theme="green"] .border-\[\#651F2D\],
+html[data-theme="green"] .hover\:border-\[\#651F2D\]:hover,
+html[data-theme="green"] .focus\:border-\[\#651F2D\]:focus,
+html[data-theme="green"] .group:hover .group-hover\:border-\[\#651F2D\] {
+  border-color: #19382C !important;
+}
+
+html[data-theme="green"] .border-\[\#4E1622\] {
+  border-color: #11281F !important;
+}
+
+html[data-theme="green"] .border-\[\#E5E3E4\],
+html[data-theme="green"] .border-\[\#DFDCDD\] {
+  border-color: #DCE4DF !important;
+}
+
+html[data-theme="green"] .after\:bg-\[\#651F2D\]::after {
+  background-color: #19382C !important;
+}
+
+/* ==========================================================================
+   THEME 3: SLEEK DARK THEME (Deep Obsidian + Refined Rose-Burgundy Accents)
+   ========================================================================== */
+html[data-theme="dark"] {
+  --cb-burgundy: #D96B7F;
+  --cb-burgundy-hover: #E58294;
+  --cb-white: #121114;
+  --cb-light-grey: #1B191E;
+  --cb-charcoal: #F3F1F2;
+  --cb-muted: #B6B0B5;
+  --cb-border: #2E2A32;
+  color-scheme: dark;
+  background-color: #121114;
+  color: #F3F1F2;
+}
+
+html[data-theme="dark"] body {
+  background-color: #121114;
+  color: #F3F1F2;
+}
+
+/* Primary white surfaces -> deep obsidian */
+html[data-theme="dark"] .bg-white {
+  background-color: #121114 !important;
+}
+
+html[data-theme="dark"] .cb-crest-badge {
+  background-color: #FFFFFF !important;
+}
+
+html[data-theme="dark"] .hover\:bg-white:hover,
+html[data-theme="dark"] .group:hover .group-hover\:bg-white {
+  background-color: #242128 !important;
+}
+
+/* Light grey surfaces -> elevated charcoal surface */
+html[data-theme="dark"] .bg-\[\#F4F4F4\],
+html[data-theme="dark"] .hover\:bg-\[\#F4F4F4\]:hover,
+html[data-theme="dark"] .focus\:bg-white:focus {
+  background-color: #1B191E !important;
+}
+
+html[data-theme="dark"] .hover\:bg-\[\#F4F4F4\]\/70:hover {
+  background-color: #232028 !important;
+}
+
+/* Charcoal surfaces -> deeper elevated card */
+html[data-theme="dark"] .bg-\[\#343033\] {
+  background-color: #1E1B22 !important;
+}
+
+/* Burgundy primary surfaces stay rich & readable with white text */
+html[data-theme="dark"] .bg-\[\#651F2D\] {
+  background-color: #7D2436 !important;
+}
+
+html[data-theme="dark"] .hover\:bg-\[\#4E1622\]:hover,
+html[data-theme="dark"] .bg-\[\#4E1622\] {
+  background-color: #962E43 !important;
+}
+
+html[data-theme="dark"] .group:hover .group-hover\:bg-\[\#651F2D\] {
+  background-color: #7D2436 !important;
+}
+
+/* Keep white buttons/circles inside burgundy blocks high-contrast */
+html[data-theme="dark"] .bg-\[\#651F2D\] .bg-white,
+html[data-theme="dark"] footer .bg-white {
+  background-color: #FFFFFF !important;
+  color: #651F2D !important;
+}
+
+html[data-theme="dark"] .bg-\[\#651F2D\] .bg-white:hover {
+  background-color: #F4F1F2 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#651F2D\] .bg-white svg {
+  color: #651F2D !important;
+}
+
+/* Text colours */
+html[data-theme="dark"] .text-\[\#343033\] {
+  color: #F3F1F2 !important;
+}
+
+html[data-theme="dark"] .text-\[\#5C575A\] {
+  color: #B6B0B5 !important;
+}
+
+html[data-theme="dark"] .text-\[\#651F2D\],
+html[data-theme="dark"] .hover\:text-\[\#651F2D\]:hover,
+html[data-theme="dark"] .group:hover .group-hover\:text-\[\#651F2D\] {
+  color: #F28C9E !important;
+}
+
+/* Keep dark burgundy text inside true white buttons on burgundy bands */
+html[data-theme="dark"] .bg-\[\#651F2D\] .bg-white.text-\[\#651F2D\] {
+  color: #651F2D !important;
+}
+
+html[data-theme="dark"] .bg-\[\#651F2D\] .bg-white .text-\[\#651F2D\] {
+  color: #651F2D !important;
+}
+
+/* Borders */
+html[data-theme="dark"] .border-\[\#E5E3E4\],
+html[data-theme="dark"] .border-\[\#DFDCDD\],
+html[data-theme="dark"] .divide-\[\#E5E3E4\] > :not(:last-child),
+html[data-theme="dark"] .divide-\[\#F4F4F4\] > :not(:last-child) {
+  border-color: #2E2A32 !important;
+}
+
+html[data-theme="dark"] .border-\[\#651F2D\],
+html[data-theme="dark"] .hover\:border-\[\#651F2D\]:hover,
+html[data-theme="dark"] .focus\:border-\[\#651F2D\]:focus,
+html[data-theme="dark"] .group:hover .group-hover\:border-\[\#651F2D\] {
+  border-color: #D96B7F !important;
+}
+
+html[data-theme="dark"] .border-\[\#4E1622\] {
+  border-color: #541825 !important;
+}
+
+html[data-theme="dark"] .after\:bg-\[\#651F2D\]::after {
+  background-color: #F28C9E !important;
+}
+
+/* Dark theme form inputs & inline validation feedback */
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+  color: #8C858B !important;
+}
+
+html[data-theme="dark"] .cb-field-error-bg {
+  background-color: rgba(220, 38, 38, 0.14) !important;
+  border-color: #F87171 !important;
+}
+
+html[data-theme="dark"] .cb-field-error-text {
+  color: #FCA5A5 !important;
+}
+
+/* Compositor-only Entrance Keyframes (transform + opacity only, zero layout shift) */
+@keyframes cbFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
   }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cbMediaScaleIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Hero & Page Header Entrance Utilities */
+.cb-enter-up {
+  animation: cbFadeUp var(--cb-dur-enter) var(--cb-ease-out) both;
+}
+
+.cb-enter-media {
+  animation: cbMediaScaleIn 560ms var(--cb-ease-out) both;
+}
+
+/* Native IntersectionObserver Scroll Reveal (GPU-composited, zero JS per-frame cost) */
+.cb-reveal {
+  opacity: 0;
+  transform: translate3d(0, var(--cb-reveal-y, 14px), 0);
+  transition:
+    opacity 480ms var(--cb-ease-out) var(--cb-reveal-delay, 0ms),
+    transform 480ms var(--cb-ease-out) var(--cb-reveal-delay, 0ms);
+}
+
+.cb-reveal[data-reveal-scale="true"] {
+  transform: translate3d(0, var(--cb-reveal-y, 12px), 0) scale(0.985);
+}
+
+.cb-reveal[data-visible="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+/* Subtle Interactive Card & Button Polish */
+.cb-interactive-card {
+  transition:
+    transform var(--cb-dur-hover) var(--cb-ease-interactive),
+    border-color var(--cb-dur-hover) var(--cb-ease-interactive),
+    background-color var(--cb-dur-hover) var(--cb-ease-interactive),
+    box-shadow var(--cb-dur-hover) var(--cb-ease-interactive);
+}
+
+.cb-interactive-card:hover {
+  transform: translate3d(0, -3px, 0);
+  box-shadow: 0 14px 28px -18px rgba(52, 48, 51, 0.22);
+}
+
+.cb-interactive-btn {
+  transition:
+    transform var(--cb-dur-hover) var(--cb-ease-interactive),
+    background-color var(--cb-dur-hover) var(--cb-ease-interactive),
+    border-color var(--cb-dur-hover) var(--cb-ease-interactive),
+    color var(--cb-dur-hover) var(--cb-ease-interactive),
+    box-shadow var(--cb-dur-hover) var(--cb-ease-interactive);
+}
+
+.cb-interactive-btn:hover {
+  transform: translate3d(0, -1.5px, 0);
+}
+
+.cb-interactive-btn:active {
+  transform: translate3d(0, 0, 0) scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .cb-enter-up,
+  .cb-enter-media {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .cb-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .cb-interactive-card:hover,
+  .cb-interactive-btn:hover,
+  .cb-interactive-btn:active {
+    transform: none !important;
   }
 }

@@ -30,7 +30,7 @@ export default function GalleryCardItem({
     if (!isGroup || isPaused || finalSlides.length <= 1) return;
     const interval = setInterval(() => {
       setCurrentSlide((prev) => (prev + 1) % finalSlides.length);
-    }, 4200);
+    }, 4400);
     return () => clearInterval(interval);
   }, [isGroup, isPaused, finalSlides.length]);
 
@@ -46,24 +46,28 @@ export default function GalleryCardItem({
 
   return (
     <article
+      tabIndex={0}
+      role="button"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onClick={() => onOpenLightbox(item, currentSlide)}
-      className="group bg-white rounded-xl overflow-hidden border border-[#DCE6D8] hover:border-[#C5A46D] transition-all duration-300 flex flex-col cursor-pointer"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpenLightbox(item, currentSlide);
+        }
+      }}
+      className="cb-interactive-card group bg-white rounded-sm overflow-hidden border border-[#E5E3E4] hover:border-[#651F2D] flex flex-col cursor-pointer"
     >
-      {/* Image / Slideshow Container */}
-      <div className={`relative ${aspectClass} w-full overflow-hidden bg-[#10291D]`}>
+      {/* Photographic Frame */}
+      <div className={`relative ${aspectClass} w-full overflow-hidden bg-[#F4F4F4]`}>
         <img
           src={finalSlides[currentSlide]}
           alt={item.title}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+          className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
           loading="lazy"
           onError={(e) => applyImageFallbackOnce(e, SCHOOL_ASSETS.feesPamphlet)}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#10291D]/45 via-transparent to-transparent opacity-60 group-hover:opacity-80 transition-opacity duration-300"
         />
 
         {/* Group Slideshow Controls */}
@@ -72,7 +76,7 @@ export default function GalleryCardItem({
             <button
               type="button"
               onClick={handlePrev}
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#10291D]/80 hover:bg-[#10291D] text-white border border-white/15 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-sm bg-[#343033]/80 hover:bg-[#651F2D] text-white flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
               aria-label="Previous slide"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -80,13 +84,13 @@ export default function GalleryCardItem({
             <button
               type="button"
               onClick={handleNext}
-              className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#10291D]/80 hover:bg-[#10291D] text-white border border-white/15 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-sm bg-[#343033]/80 hover:bg-[#651F2D] text-white flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
               aria-label="Next slide"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
 
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#10291D]/70 px-2.5 py-1 rounded-full">
+            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#343033]/75 px-2 py-1 rounded-sm">
               {finalSlides.map((_, idx) => (
                 <button
                   key={idx}
@@ -97,8 +101,8 @@ export default function GalleryCardItem({
                   }}
                   className={`transition-all rounded-full cursor-pointer ${
                     currentSlide === idx
-                      ? 'w-5 h-1.5 bg-[#C5A46D]'
-                      : 'w-1.5 h-1.5 bg-white/55 hover:bg-white'
+                      ? 'w-5 h-1.5 bg-white'
+                      : 'w-1.5 h-1.5 bg-white/50 hover:bg-white'
                   }`}
                   aria-label={`Go to slide ${idx + 1}`}
                 />
@@ -108,11 +112,11 @@ export default function GalleryCardItem({
         )}
       </div>
 
-      {/* Editorial Card Info */}
-      <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between">
+      {/* Caption Area */}
+      <div className="p-5 flex-1 flex flex-col justify-between">
         <div>
-          <div className="flex items-center gap-2 text-[11px] font-medium text-[#6B756F] mb-2">
-            <span className="text-[#8E6F3E] font-semibold uppercase tracking-[0.08em]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-[#5C575A] mb-2">
+            <span className="text-[#651F2D] font-semibold uppercase tracking-[0.06em]">
               {item.category}
             </span>
             {item.dateLabel && (
@@ -128,19 +132,19 @@ export default function GalleryCardItem({
               </>
             )}
           </div>
-          <h3 className="font-display font-bold text-base sm:text-[1.05rem] text-[#10291D] group-hover:text-[#1C3B2A] transition-colors mb-2 leading-snug line-clamp-2">
+          <h3 className="font-display font-bold text-base text-[#343033] group-hover:text-[#651F2D] transition-colors mb-1.5 leading-snug line-clamp-2">
             {item.title}
           </h3>
           {item.description && (
-            <p className="text-[#545E58] text-xs sm:text-[13px] leading-relaxed line-clamp-2">
+            <p className="text-[#5C575A] text-xs sm:text-[13px] leading-relaxed line-clamp-2">
               {item.description}
             </p>
           )}
         </div>
 
-        <div className="pt-4 mt-5 border-t border-[#DCE6D8]/80 flex items-center justify-between text-xs font-semibold text-[#10291D]">
+        <div className="pt-3.5 mt-4 border-t border-[#E5E3E4] flex items-center justify-between text-xs font-semibold text-[#651F2D]">
           <span>{isGroup ? 'View Album' : 'View Photograph'}</span>
-          <ArrowUpRight className="w-4 h-4 text-[#C5A46D] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+          <ArrowUpRight className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
         </div>
       </div>
     </article>

@@ -1,42 +1,78 @@
-import React from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface RevealProps {
   children: React.ReactNode;
   className?: string;
   delay?: number;
   y?: number;
+  scale?: boolean;
 }
 
 /**
- * Subtle, compositor-only scroll reveal that respects prefers-reduced-motion
- * and keeps content immediately accessible without excessive motion.
+ * Lightweight, compositor-only scroll reveal powered by native IntersectionObserver.
+ * Triggers once per section, prevents layout shift, and respects prefers-reduced-motion.
  */
 export default function Reveal({
   children,
-  className,
+  className = '',
   delay = 0,
-  y = 18,
+  y = 14,
+  scale = false,
 }: RevealProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    if (typeof window.IntersectionObserver === 'undefined') return true;
+    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  });
 
-  if (prefersReducedMotion) {
-    return <div className={className}>{children}</div>;
-  }
+  useEffect(() => {
+    if (visible) return;
+    const node = ref.current;
+    if (!node || typeof window.IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setVisible(true);
+            observer.unobserve(entry.target);
+            break;
+          }
+        }
+      },
+      {
+        threshold: 0.06,
+        rootMargin: '0px 0px -28px 0px',
+      }
+    );
+
+    observer.observe(node);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [visible]);
+
+  const delayMs = Math.max(0, Math.round(delay * 1000));
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.12 }}
-      transition={{
-        duration: 0.48,
-        delay,
-        ease: [0.22, 1, 0.36, 1],
-      }}
-      className={className}
+    <div
+      ref={ref}
+      data-visible={visible ? 'true' : 'false'}
+      data-reveal-scale={scale ? 'true' : undefined}
+      style={
+        {
+          '--cb-reveal-delay': `${delayMs}ms`,
+          '--cb-reveal-y': `${y}px`,
+        } as React.CSSProperties
+      }
+      className={`cb-reveal ${className}`.trim()}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }

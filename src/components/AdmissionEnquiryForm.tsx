@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { db } from '../firebase';
 import { SiteSettingsData } from '../data/schoolData';
 
@@ -11,6 +11,16 @@ interface AdmissionEnquiryFormProps {
   subheading?: string;
   compact?: boolean;
 }
+
+type FieldKey =
+  | 'studentName'
+  | 'parentName'
+  | 'phone'
+  | 'email'
+  | 'message'
+  | 'mathInput';
+
+type FieldErrors = Partial<Record<FieldKey, string>>;
 
 const CLASS_SELECT_OPTIONS = [
   'Pre-Nursery / Nursery',
@@ -24,6 +34,7 @@ const CLASS_SELECT_OPTIONS = [
 
 const SPAM_PATTERN = /(https?:\/\/|www\.|<script|javascript:)/i;
 const PHONE_FORMAT_PATTERN = /^[+]?[0-9\s\-()]{10,20}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function generateMathChallenge() {
   const a = Math.floor(Math.random() * 7) + 2;
@@ -32,7 +43,8 @@ function generateMathChallenge() {
 }
 
 function sha256Fallback(ascii: string): string {
-  const rightRotate = (value: number, amount: number) => (value >>> amount) | (value << (32 - amount));
+  const rightRotate = (value: number, amount: number) =>
+    (value >>> amount) | (value << (32 - amount));
   const mathPow = Math.pow;
   const maxWord = mathPow(2, 32);
   let result = '';
@@ -120,8 +132,28 @@ async function computeInquiryRateKey(phoneDigits: string): Promise<string> {
   return sha256Fallback(input);
 }
 
-const INPUT_CLASS =
-  'w-full px-4 py-3 text-sm bg-[#F7F6F0] border border-[#DCE6D8] rounded-lg text-[#252B27] placeholder-[#6E7872] focus:bg-white focus:border-[#10291D] focus:outline-none focus:ring-2 focus:ring-[#C5A46D]/45 transition-colors';
+const BASE_INPUT_CLASS =
+  'w-full px-3.5 py-2.5 text-sm rounded-sm text-[#343033] placeholder-[#787276] focus:outline-none transition-colors duration-200 min-h-[44px]';
+
+const NORMAL_INPUT_STATE =
+  'bg-[#F4F4F4] border border-[#DFDCDD] focus:bg-white focus:border-[#651F2D] focus:ring-2 focus:ring-[#651F2D]/20';
+
+const ERROR_INPUT_STATE =
+  'cb-field-error-bg bg-[#FEF2F2] border border-[#DC2626] focus:bg-[#FEF2F2] focus:border-[#DC2626] focus:ring-2 focus:ring-[#DC2626]/20';
+
+function FieldErrorMessage({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <p
+      id={id}
+      role="alert"
+      className="cb-field-error-text mt-1.5 flex items-start gap-1.5 text-xs font-medium text-[#DC2626] leading-snug"
+    >
+      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+      <span>{message}</span>
+    </p>
+  );
+}
 
 export default function AdmissionEnquiryForm({
   siteSettings,
@@ -143,9 +175,11 @@ export default function AdmissionEnquiryForm({
   const [mathInput, setMathInput] = useState('');
   const formLoadedAtRef = useRef<number>(Date.now());
 
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [touchedFields, setTouchedFields] = useState<Partial<Record<FieldKey, boolean>>>({});
   const [inqSubmitting, setInqSubmitting] = useState(false);
   const [inqSuccess, setInqSuccess] = useState(false);
-  const [inqError, setInqError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [lastInquiryTime, setLastInquiryTime] = useState<number>(0);
 
   useEffect(() => {
@@ -154,18 +188,135 @@ export default function AdmissionEnquiryForm({
     }
   }, [preselectedClass]);
 
+  const validateSingleField = (field: FieldKey, rawValue: string): string | undefined => {
+    const val = rawValue.trim();
+
+    switch (field) {
+      case 'studentName': {
+        if (!val) return "Please enter the student's full name.";
+        if (val.length < 2) return 'Student name must be at least 2 characters.';
+        if (val.length > 100) return 'Student name cannot exceed 100 characters.';
+        if (SPAM_PATTERN.test(val)) return 'Links or script text are not allowed here.';
+        return undefined;
+      }
+      case 'parentName': {
+        if (!val) return 'Please enter the parent or guardian name.';
+        if (val.length < 2) return 'Parent/guardian name must be at least 2 characters.';
+        if (val.length > 100) return 'Parent/guardian name cannot exceed 100 characters.';
+        if (SPAM_PATTERN.test(val)) return 'Links or script text are not allowed here.';
+        return undefined;
+      }
+      case 'phone': {
+        if (!val) return 'Please enter a contact phone number.';
+        const digitsOnly = val.replace(/[^0-9]/g, '');
+        if (!PHONE_FORMAT_PATTERN.test(val) || digitsOnly.length < 10 || digitsOnly.length > 15) {
+          return 'Enter a valid 10 to 15 digit phone number (e.g. +91 94360 27109).';
+        }
+        return undefined;
+      }
+      case 'email': {
+        if (!val) return undefined; // Optional field — clear error immediately when empty
+        if (!EMAIL_PATTERN.test(val)) {
+          return 'Please enter a valid email address (e.g. parent@example.com).';
+        }
+        if (val.length > 100) return 'Email address cannot exceed 100 characters.';
+        return undefined;
+      }
+      case 'message': {
+        if (!val) return undefined;
+        if (val.length > 1000) return 'Enquiry message cannot exceed 1000 characters.';
+        if (SPAM_PATTERN.test(val)) return 'Website links or script text are not permitted in messages.';
+        return undefined;
+      }
+      case 'mathInput': {
+        if (!val) return `Please enter the answer to ${mathChallenge.a} + ${mathChallenge.b}.`;
+        if (parseInt(val, 10) !== mathChallenge.answer) {
+          return `Incorrect answer. Please solve ${mathChallenge.a} + ${mathChallenge.b}.`;
+        }
+        return undefined;
+      }
+    }
+  };
+
+  const updateFieldValidation = (field: FieldKey, value: string, forceShow = false) => {
+    const err = validateSingleField(field, value);
+    setFieldErrors((prev) => {
+      if (forceShow || touchedFields[field] || (field === 'email' && value.trim().length > 0)) {
+        if (err) return { ...prev, [field]: err };
+        if (prev[field]) {
+          const next = { ...prev };
+          delete next[field];
+          return next;
+        }
+      } else if (!err && prev[field]) {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      }
+      return prev;
+    });
+  };
+
+  const handleFieldBlur = (field: FieldKey, value: string) => {
+    setTouchedFields((prev) => ({ ...prev, [field]: true }));
+    updateFieldValidation(field, value, true);
+  };
+
   const handleEnquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setInqError(null);
+    setServerError(null);
 
     if (honeypotWebsite.trim().length > 0) {
-      setInqError('Submission rejected by automated spam filter.');
+      setServerError('Submission rejected by automated spam filter.');
       return;
     }
 
     const now = Date.now();
     if (now - formLoadedAtRef.current < 2500) {
-      setInqError('Please review your details briefly before submitting the form.');
+      setServerError('Please review your details briefly before submitting the form.');
+      return;
+    }
+
+    // Validate all fields at once so every invalid input shows its inline error
+    const nextErrors: FieldErrors = {};
+    const fieldsToCheck: Array<[FieldKey, string, string]> = [
+      ['studentName', inqStudentName, 'inq-student-name'],
+      ['parentName', inqParentName, 'inq-parent-name'],
+      ['phone', inqPhone, 'inq-phone'],
+      ['email', inqEmail, 'inq-email'],
+      ['message', inqMessage, 'inq-message'],
+      ['mathInput', mathInput, 'inq-math-check'],
+    ];
+
+    let firstInvalidId: string | null = null;
+    for (const [key, val, domId] of fieldsToCheck) {
+      const err = validateSingleField(key, val);
+      if (err) {
+        nextErrors[key] = err;
+        if (!firstInvalidId) firstInvalidId = domId;
+      }
+    }
+
+    setTouchedFields({
+      studentName: true,
+      parentName: true,
+      phone: true,
+      email: true,
+      message: true,
+      mathInput: true,
+    });
+    setFieldErrors(nextErrors);
+
+    if (firstInvalidId) {
+      const target = document.getElementById(firstInvalidId);
+      if (target) {
+        target.focus();
+      }
+      return;
+    }
+
+    if (lastInquiryTime && now - lastInquiryTime < 30000) {
+      setServerError('Please wait a few seconds before submitting another enquiry.');
       return;
     }
 
@@ -174,60 +325,7 @@ export default function AdmissionEnquiryForm({
     const cleanPhone = inqPhone.trim();
     const cleanEmail = inqEmail.trim();
     const cleanMessage = inqMessage.trim();
-
-    if (!cleanStudentName || !cleanParentName || !cleanPhone) {
-      setInqError('Please fill in Student Name, Parent Name, and Contact Phone.');
-      return;
-    }
-
-    if (cleanStudentName.length < 2 || cleanStudentName.length > 100) {
-      setInqError('Student name must be between 2 and 100 characters.');
-      return;
-    }
-
-    if (cleanParentName.length < 2 || cleanParentName.length > 100) {
-      setInqError('Parent/Guardian name must be between 2 and 100 characters.');
-      return;
-    }
-
-    if (
-      SPAM_PATTERN.test(cleanStudentName) ||
-      SPAM_PATTERN.test(cleanParentName) ||
-      SPAM_PATTERN.test(cleanMessage)
-    ) {
-      setInqError('Links, website URLs, or script text are not permitted in enquiry fields.');
-      return;
-    }
-
     const digitsOnly = cleanPhone.replace(/[^0-9]/g, '');
-    if (
-      !PHONE_FORMAT_PATTERN.test(cleanPhone) ||
-      digitsOnly.length < 10 ||
-      digitsOnly.length > 15
-    ) {
-      setInqError('Please enter a valid phone number (10 to 15 digits, e.g. +91 94360 27109).');
-      return;
-    }
-
-    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setInqError('Please provide a valid email address.');
-      return;
-    }
-
-    if (cleanMessage.length > 1000) {
-      setInqError('Enquiry message cannot exceed 1000 characters.');
-      return;
-    }
-
-    if (parseInt(mathInput.trim(), 10) !== mathChallenge.answer) {
-      setInqError(`Please solve the quick verification check: ${mathChallenge.a} + ${mathChallenge.b}.`);
-      return;
-    }
-
-    if (lastInquiryTime && now - lastInquiryTime < 30000) {
-      setInqError('Please wait before submitting another enquiry.');
-      return;
-    }
 
     setInqSubmitting(true);
 
@@ -267,6 +365,8 @@ export default function AdmissionEnquiryForm({
       setInqEmail('');
       setInqMessage('');
       setMathInput('');
+      setFieldErrors({});
+      setTouchedFields({});
       setMathChallenge(generateMathChallenge());
     } catch (err: unknown) {
       console.error('Admission enquiry submission error:', err);
@@ -278,11 +378,11 @@ export default function AdmissionEnquiryForm({
 
       setInqSuccess(false);
       if (firebaseCode === 'permission-denied') {
-        setInqError(
-          `Your enquiry could not be submitted right now. To prevent duplicate or spam entries, only one enquiry per phone number is allowed every 5 minutes, and links are not permitted in text fields. For immediate assistance, please call ${contactPhone}.`
+        setServerError(
+          `Your enquiry could not be submitted right now. To prevent duplicate entries, only one enquiry per phone number is allowed every 5 minutes, and links are not permitted. For immediate assistance, please call ${contactPhone}.`
         );
       } else {
-        setInqError(
+        setServerError(
           `Unable to submit enquiry due to a network issue. Please check your internet connection or call the Admissions Office directly at ${contactPhone}.`
         );
       }
@@ -292,31 +392,32 @@ export default function AdmissionEnquiryForm({
   };
 
   return (
-    <div className={`bg-white rounded-2xl border border-[#DCE6D8] ${compact ? 'p-6 sm:p-8' : 'p-7 sm:p-10'}`}>
-      <div className={compact ? 'mb-6' : 'mb-8'}>
-        <div className="flex items-center gap-2.5 mb-2">
-          <span aria-hidden="true" className="w-6 h-[1px] bg-[#C5A46D]" />
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#8E6F3E]">
-            Online Admissions Desk
-          </p>
-        </div>
-        <h2 className="font-display font-bold text-2xl sm:text-[1.75rem] text-[#10291D] tracking-[-0.02em]">
+    <div
+      className={`bg-white rounded-sm border border-[#E5E3E4] ${
+        compact ? 'p-5 sm:p-7' : 'p-5 sm:p-8'
+      }`}
+    >
+      <div className={compact ? 'mb-5' : 'mb-7'}>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#651F2D] mb-1.5">
+          Online Admissions Desk
+        </p>
+        <h2 className="font-display font-bold text-xl sm:text-2xl text-[#651F2D] leading-snug">
           {heading}
         </h2>
-        <p className="text-sm text-[#545E58] mt-2 leading-relaxed">
+        <p className="text-sm text-[#5C575A] mt-1.5 leading-relaxed">
           {subheading}
         </p>
       </div>
 
       {inqSuccess ? (
-        <div className="bg-[#F7F6F0] border border-[#C5A46D]/45 p-8 rounded-xl text-center">
-          <div className="w-12 h-12 rounded-full bg-[#10291D] text-[#C5A46D] flex items-center justify-center mx-auto mb-4">
-            <CheckCircle2 className="w-6 h-6" />
+        <div className="bg-[#F4F4F4] border border-[#E5E3E4] p-6 sm:p-7 rounded-sm text-center">
+          <div className="w-11 h-11 rounded-sm bg-[#651F2D] text-white flex items-center justify-center mx-auto mb-4">
+            <CheckCircle2 className="w-5 h-5" />
           </div>
-          <h3 className="text-lg font-display font-bold text-[#10291D]">
+          <h3 className="text-lg font-display font-bold text-[#651F2D]">
             Admission Enquiry Received
           </h3>
-          <p className="text-sm text-[#545E58] mt-2 max-w-md mx-auto leading-relaxed">
+          <p className="text-sm text-[#5C575A] mt-2 max-w-md mx-auto leading-relaxed">
             Thank you for considering Crownbridge International School. Our admissions office will contact you shortly on your provided phone number.
           </p>
           <button
@@ -326,23 +427,17 @@ export default function AdmissionEnquiryForm({
               formLoadedAtRef.current = Date.now();
               setMathChallenge(generateMathChallenge());
               setMathInput('');
+              setFieldErrors({});
+              setTouchedFields({});
+              setServerError(null);
             }}
-            className="mt-6 px-6 py-2.5 rounded-lg bg-[#10291D] hover:bg-[#1C3B2A] text-white font-semibold text-xs tracking-wide transition-colors cursor-pointer"
+            className="cb-interactive-btn mt-5 px-5 py-2.5 rounded-sm bg-white hover:bg-[#F4F4F4] text-[#651F2D] border border-[#651F2D] font-semibold text-xs tracking-wide cursor-pointer min-h-[44px]"
           >
             Submit Another Enquiry
           </button>
         </div>
       ) : (
-        <form onSubmit={handleEnquirySubmit} className="space-y-5" noValidate>
-          {inqError && (
-            <div
-              role="alert"
-              className="p-4 bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm rounded-lg leading-relaxed"
-            >
-              {inqError}
-            </div>
-          )}
-
+        <form onSubmit={handleEnquirySubmit} className="space-y-4" noValidate>
           {/* Honeypot field hidden from human visitors */}
           <div className="sr-only" aria-hidden="true">
             <label htmlFor="cbis-website-field">Website</label>
@@ -359,7 +454,7 @@ export default function AdmissionEnquiryForm({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="inq-student-name" className="block text-xs font-semibold text-[#252B27] mb-1.5">
+              <label htmlFor="inq-student-name" className="block text-xs font-semibold text-[#343033] mb-1.5">
                 Student&apos;s Full Name *
               </label>
               <input
@@ -368,21 +463,31 @@ export default function AdmissionEnquiryForm({
                 required
                 maxLength={100}
                 value={inqStudentName}
-                onChange={(e) => setInqStudentName(e.target.value)}
+                aria-invalid={Boolean(fieldErrors.studentName)}
+                aria-describedby={fieldErrors.studentName ? 'inq-student-name-error' : undefined}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInqStudentName(val);
+                  updateFieldValidation('studentName', val);
+                }}
+                onBlur={() => handleFieldBlur('studentName', inqStudentName)}
                 placeholder="e.g. Tenzin Norbu"
-                className={INPUT_CLASS}
+                className={`${BASE_INPUT_CLASS} ${
+                  fieldErrors.studentName ? ERROR_INPUT_STATE : NORMAL_INPUT_STATE
+                }`}
               />
+              <FieldErrorMessage id="inq-student-name-error" message={fieldErrors.studentName} />
             </div>
 
             <div>
-              <label htmlFor="inq-class" className="block text-xs font-semibold text-[#252B27] mb-1.5">
+              <label htmlFor="inq-class" className="block text-xs font-semibold text-[#343033] mb-1.5">
                 Applying for Class *
               </label>
               <select
                 id="inq-class"
                 value={inqClass}
                 onChange={(e) => setInqClass(e.target.value)}
-                className={INPUT_CLASS}
+                className={`${BASE_INPUT_CLASS} ${NORMAL_INPUT_STATE}`}
               >
                 {!CLASS_SELECT_OPTIONS.includes(inqClass) && (
                   <option value={inqClass}>{inqClass}</option>
@@ -398,7 +503,7 @@ export default function AdmissionEnquiryForm({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="inq-language" className="block text-xs font-semibold text-[#252B27] mb-1.5">
+              <label htmlFor="inq-language" className="block text-xs font-semibold text-[#343033] mb-1.5">
                 Preferred Foreign Language Track
               </label>
               <select
@@ -407,7 +512,7 @@ export default function AdmissionEnquiryForm({
                 onChange={(e) =>
                   setInqLanguage(e.target.value as 'Korean' | 'Japanese' | 'German' | 'English' | 'Hindi')
                 }
-                className={INPUT_CLASS}
+                className={`${BASE_INPUT_CLASS} ${NORMAL_INPUT_STATE}`}
               >
                 <option value="Japanese">Japanese (日本語)</option>
                 <option value="Korean">Korean (한국어)</option>
@@ -418,7 +523,7 @@ export default function AdmissionEnquiryForm({
             </div>
 
             <div>
-              <label htmlFor="inq-boarding" className="block text-xs font-semibold text-[#252B27] mb-1.5">
+              <label htmlFor="inq-boarding" className="block text-xs font-semibold text-[#343033] mb-1.5">
                 Boarding Preference
               </label>
               <select
@@ -427,7 +532,7 @@ export default function AdmissionEnquiryForm({
                 onChange={(e) =>
                   setInqBoarding(e.target.value as 'Day Scholar' | 'Residential Hostel')
                 }
-                className={INPUT_CLASS}
+                className={`${BASE_INPUT_CLASS} ${NORMAL_INPUT_STATE}`}
               >
                 <option value="Day Scholar">Day Scholar (With Bus Transport)</option>
                 <option value="Residential Hostel">Residential Hostel (Boys / Girls)</option>
@@ -437,7 +542,7 @@ export default function AdmissionEnquiryForm({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="inq-parent-name" className="block text-xs font-semibold text-[#252B27] mb-1.5">
+              <label htmlFor="inq-parent-name" className="block text-xs font-semibold text-[#343033] mb-1.5">
                 Parent / Guardian Name *
               </label>
               <input
@@ -446,14 +551,24 @@ export default function AdmissionEnquiryForm({
                 required
                 maxLength={100}
                 value={inqParentName}
-                onChange={(e) => setInqParentName(e.target.value)}
+                aria-invalid={Boolean(fieldErrors.parentName)}
+                aria-describedby={fieldErrors.parentName ? 'inq-parent-name-error' : undefined}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInqParentName(val);
+                  updateFieldValidation('parentName', val);
+                }}
+                onBlur={() => handleFieldBlur('parentName', inqParentName)}
                 placeholder="Parent / Guardian Name"
-                className={INPUT_CLASS}
+                className={`${BASE_INPUT_CLASS} ${
+                  fieldErrors.parentName ? ERROR_INPUT_STATE : NORMAL_INPUT_STATE
+                }`}
               />
+              <FieldErrorMessage id="inq-parent-name-error" message={fieldErrors.parentName} />
             </div>
 
             <div>
-              <label htmlFor="inq-phone" className="block text-xs font-semibold text-[#252B27] mb-1.5">
+              <label htmlFor="inq-phone" className="block text-xs font-semibold text-[#343033] mb-1.5">
                 Contact Phone Number *
               </label>
               <input
@@ -462,15 +577,25 @@ export default function AdmissionEnquiryForm({
                 required
                 maxLength={20}
                 value={inqPhone}
-                onChange={(e) => setInqPhone(e.target.value)}
+                aria-invalid={Boolean(fieldErrors.phone)}
+                aria-describedby={fieldErrors.phone ? 'inq-phone-error' : undefined}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInqPhone(val);
+                  updateFieldValidation('phone', val);
+                }}
+                onBlur={() => handleFieldBlur('phone', inqPhone)}
                 placeholder="+91 94360 XXXXX"
-                className={INPUT_CLASS}
+                className={`${BASE_INPUT_CLASS} ${
+                  fieldErrors.phone ? ERROR_INPUT_STATE : NORMAL_INPUT_STATE
+                }`}
               />
+              <FieldErrorMessage id="inq-phone-error" message={fieldErrors.phone} />
             </div>
           </div>
 
           <div>
-            <label htmlFor="inq-email" className="block text-xs font-semibold text-[#252B27] mb-1.5">
+            <label htmlFor="inq-email" className="block text-xs font-semibold text-[#343033] mb-1.5">
               Email Address (Optional)
             </label>
             <input
@@ -478,14 +603,25 @@ export default function AdmissionEnquiryForm({
               type="email"
               maxLength={100}
               value={inqEmail}
-              onChange={(e) => setInqEmail(e.target.value)}
+              aria-invalid={Boolean(fieldErrors.email)}
+              aria-describedby={fieldErrors.email ? 'inq-email-error' : undefined}
+              onChange={(e) => {
+                const val = e.target.value;
+                setInqEmail(val);
+                // Live validation as soon as user starts typing an email, auto-clears once valid or empty
+                updateFieldValidation('email', val, val.trim().length > 0);
+              }}
+              onBlur={() => handleFieldBlur('email', inqEmail)}
               placeholder="parent@example.com"
-              className={INPUT_CLASS}
+              className={`${BASE_INPUT_CLASS} ${
+                fieldErrors.email ? ERROR_INPUT_STATE : NORMAL_INPUT_STATE
+              }`}
             />
+            <FieldErrorMessage id="inq-email-error" message={fieldErrors.email} />
           </div>
 
           <div>
-            <label htmlFor="inq-message" className="block text-xs font-semibold text-[#252B27] mb-1.5">
+            <label htmlFor="inq-message" className="block text-xs font-semibold text-[#343033] mb-1.5">
               Questions or Specific Requirements
             </label>
             <textarea
@@ -493,39 +629,84 @@ export default function AdmissionEnquiryForm({
               rows={3}
               maxLength={1000}
               value={inqMessage}
-              onChange={(e) => setInqMessage(e.target.value)}
+              aria-invalid={Boolean(fieldErrors.message)}
+              aria-describedby={fieldErrors.message ? 'inq-message-error' : undefined}
+              onChange={(e) => {
+                const val = e.target.value;
+                setInqMessage(val);
+                updateFieldValidation('message', val, SPAM_PATTERN.test(val) || val.length > 1000);
+              }}
+              onBlur={() => handleFieldBlur('message', inqMessage)}
               placeholder="Share your child's current grade, interests, or transport pickup location..."
-              className={INPUT_CLASS}
+              className={`w-full px-3.5 py-2.5 text-sm rounded-sm text-[#343033] placeholder-[#787276] focus:outline-none transition-colors duration-200 ${
+                fieldErrors.message ? ERROR_INPUT_STATE : NORMAL_INPUT_STATE
+              }`}
             />
+            <FieldErrorMessage id="inq-message-error" message={fieldErrors.message} />
           </div>
 
           {/* Human Verification Check */}
-          <div className="p-4 rounded-lg bg-[#F7F6F0] border border-[#DCE6D8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-[#1C3B2A] shrink-0" />
-              <label htmlFor="inq-math-check" className="text-xs font-semibold text-[#252B27]">
-                Quick Verification: What is {mathChallenge.a} + {mathChallenge.b}? *
-              </label>
+          <div>
+            <div
+              className={`p-3.5 rounded-sm border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors duration-200 ${
+                fieldErrors.mathInput
+                  ? 'cb-field-error-bg bg-[#FEF2F2] border-[#DC2626]'
+                  : 'bg-[#F4F4F4] border-[#E5E3E4]'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <ShieldCheck
+                  className={`w-4 h-4 shrink-0 ${
+                    fieldErrors.mathInput ? 'text-[#DC2626]' : 'text-[#651F2D]'
+                  }`}
+                />
+                <label htmlFor="inq-math-check" className="text-xs font-semibold text-[#343033]">
+                  Quick Verification: What is {mathChallenge.a} + {mathChallenge.b}? *
+                </label>
+              </div>
+              <input
+                id="inq-math-check"
+                type="number"
+                inputMode="numeric"
+                required
+                value={mathInput}
+                aria-invalid={Boolean(fieldErrors.mathInput)}
+                aria-describedby={fieldErrors.mathInput ? 'inq-math-check-error' : undefined}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMathInput(val);
+                  updateFieldValidation('mathInput', val);
+                }}
+                onBlur={() => handleFieldBlur('mathInput', mathInput)}
+                placeholder="Answer"
+                className={`w-full sm:w-28 px-3 py-2 text-sm rounded-sm text-[#343033] focus:outline-none transition-colors duration-200 min-h-[44px] ${
+                  fieldErrors.mathInput
+                    ? 'cb-field-error-bg bg-white border border-[#DC2626] focus:ring-2 focus:ring-[#DC2626]/20'
+                    : 'bg-white border border-[#DFDCDD] focus:border-[#651F2D] focus:ring-2 focus:ring-[#651F2D]/20'
+                }`}
+              />
             </div>
-            <input
-              id="inq-math-check"
-              type="number"
-              inputMode="numeric"
-              required
-              value={mathInput}
-              onChange={(e) => setMathInput(e.target.value)}
-              placeholder="Answer"
-              className="w-full sm:w-28 px-3.5 py-2 text-sm bg-white border border-[#DCE6D8] rounded-lg text-[#252B27] focus:border-[#10291D] focus:outline-none focus:ring-2 focus:ring-[#C5A46D]/45"
-            />
+            <FieldErrorMessage id="inq-math-check-error" message={fieldErrors.mathInput} />
           </div>
+
+          {/* Non-field submission / network / rate-limit feedback right above Submit */}
+          {serverError && (
+            <div
+              role="alert"
+              className="cb-field-error-bg cb-field-error-text p-3.5 bg-[#FEF2F2] border border-[#DC2626]/40 text-[#DC2626] text-xs sm:text-sm rounded-sm leading-relaxed flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{serverError}</span>
+            </div>
+          )}
 
           <button
             type="submit"
             disabled={inqSubmitting}
-            className="w-full py-3.5 px-6 rounded-lg bg-[#10291D] hover:bg-[#1C3B2A] text-white font-semibold text-sm tracking-wide transition-colors disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2.5"
+            className="cb-interactive-btn group w-full py-3 px-6 rounded-sm bg-[#651F2D] hover:bg-[#4E1622] text-white font-semibold text-sm tracking-wide disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2 min-h-[48px]"
           >
             <span>{inqSubmitting ? 'Submitting Enquiry...' : 'Submit Admission Enquiry'}</span>
-            <ArrowRight className="w-4 h-4 text-[#C5A46D]" />
+            <ArrowRight className="w-4 h-4 text-white transition-transform duration-250 ease-out group-hover:translate-x-1" />
           </button>
         </form>
       )}

@@ -25,66 +25,73 @@ export default function PageHeader({
   actions,
 }: PageHeaderProps) {
   return (
-    <section className="relative bg-[#10291D] text-white border-b border-[#C5A46D]/25 overflow-hidden">
-      {/* Subtle architectural line accent */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-20"
-        style={{
-          backgroundImage:
-            'radial-gradient(circle at 88% 18%, rgba(197, 164, 109, 0.28), transparent 46%)',
-        }}
-      />
-
-      <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
-        {/* Clean Breadcrumb */}
+    <section className="bg-[#651F2D] text-white border-b border-[#4E1622]">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
+        {/* Breadcrumb */}
         <nav
           aria-label="Breadcrumb"
-          className="flex items-center gap-2 text-xs font-medium text-[#DCE6D8]/75 mb-6"
+          style={{ animationDelay: '0ms' }}
+          className="cb-enter-up flex flex-wrap items-center gap-1.5 text-xs text-white/75 mb-5"
         >
-          <Link to="/" className="hover:text-[#C5A46D] transition-colors">
+          <Link to="/" className="hover:text-white transition-colors duration-200">
             Home
           </Link>
-          <ChevronRight className="w-3.5 h-3.5 text-[#C5A46D]/70" />
+          <ChevronRight className="w-3.5 h-3.5 text-white/50 shrink-0" />
           <span className="text-white font-medium">{breadcrumb}</span>
         </nav>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-end">
           {/* Primary Title & Description */}
-          <div className={highlights && highlights.length > 0 ? 'lg:col-span-8 space-y-4' : 'lg:col-span-10 space-y-4'}>
-            <div className="flex items-center gap-3">
-              <span aria-hidden="true" className="w-8 h-[1px] bg-[#C5A46D]" />
-              <p className="text-xs font-medium tracking-[0.14em] uppercase text-[#C5A46D]">
-                {eyebrow}
-              </p>
-            </div>
-            <h1 className="font-display font-bold text-3xl sm:text-4xl lg:text-[2.75rem] leading-[1.12] tracking-[-0.025em] text-white text-balance">
+          <div
+            className={
+              highlights && highlights.length > 0
+                ? 'lg:col-span-8 space-y-3'
+                : 'lg:col-span-10 space-y-3'
+            }
+          >
+            <p
+              style={{ animationDelay: '40ms' }}
+              className="cb-enter-up text-xs font-semibold tracking-[0.12em] uppercase text-white/80"
+            >
+              {eyebrow}
+            </p>
+            <h1
+              style={{ animationDelay: '90ms' }}
+              className="cb-enter-up font-display font-bold text-2xl sm:text-4xl lg:text-[2.5rem] leading-[1.15] tracking-[-0.015em] text-white text-balance"
+            >
               {title}
             </h1>
-            <p className="text-sm sm:text-[15.5px] text-[#DCE6D8]/90 leading-[1.7] max-w-2xl">
+            <p
+              style={{ animationDelay: '150ms' }}
+              className="cb-enter-up text-sm sm:text-[15.5px] text-white/85 leading-[1.7] max-w-2xl"
+            >
               {description}
             </p>
-            {actions && <div className="pt-2">{actions}</div>}
+            {actions && (
+              <div style={{ animationDelay: '200ms' }} className="cb-enter-up pt-2">
+                {actions}
+              </div>
+            )}
           </div>
 
-          {/* Optional Structured Institutional Fact Strip */}
+          {/* Institutional Key Facts */}
           {highlights && highlights.length > 0 && (
-            <div className="lg:col-span-4">
-              <div className="bg-[#1C3B2A]/85 rounded-xl border border-[#C5A46D]/25 px-6 py-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4 lg:gap-0 lg:divide-y divide-white/10">
-                {highlights.map((item, idx) => (
-                  <div
-                    key={item.label}
-                    className={idx > 0 ? 'lg:pt-3.5' : 'lg:pb-3.5'}
-                  >
-                    <div className="text-[11px] font-medium tracking-[0.06em] uppercase text-[#C5A46D]">
+            <div
+              style={{ animationDelay: '180ms' }}
+              className="cb-enter-up lg:col-span-4 border-t lg:border-t-0 lg:border-l border-white/20 pt-5 lg:pt-0 lg:pl-8"
+            >
+              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+                {highlights.map((item) => (
+                  <div key={item.label}>
+                    <dt className="text-[11px] font-medium tracking-[0.1em] uppercase text-white/70">
                       {item.label}
-                    </div>
-                    <div className="font-display font-semibold text-sm sm:text-[15px] text-white tabular-nums mt-1">
+                    </dt>
+                    <dd className="font-sans font-semibold text-sm sm:text-[15px] text-white tabular-nums mt-0.5">
                       {item.value}
-                    </div>
+                    </dd>
                   </div>
                 ))}
-              </div>
+              </dl>
             </div>
           )}
         </div>

@@ -1,3 +1,7 @@
+import aiRoboticsLabImg from '../assets/images/campus_ai_robotics_lab_1796616314701.jpg';
+import campusLibraryImg from '../assets/images/campus_library_reading_1796616315200.jpg';
+import campusSportsImg from '../assets/images/campus_sports_ground_1796616315642.jpg';
+
 export interface NoticeItem {
   id: string;
   title: string;
@@ -132,6 +136,10 @@ export const SCHOOL_ASSETS = {
   logo: getAssetUrl('assets/crownbridge-logo.jpeg'),
   feesPamphlet: getAssetUrl('assets/crownbridge-prospectus.jpeg'),
   languagePamphlet: getAssetUrl('assets/crownbridge-languages.jpeg'),
+  campusBuilding: 'https://i.ibb.co/7xDcBy4c/IMG-20261018-WA0011.jpg',
+  aiLab: aiRoboticsLabImg,
+  library: campusLibraryImg,
+  sportsGround: campusSportsImg,
 };
 
 export const DEFAULT_SITE_SETTINGS: SiteSettingsData = {
@@ -179,59 +187,37 @@ export const DEFAULT_GALLERY: GalleryItem[] = [
     category: 'Academic',
     description: 'Arunachal Pradesh’s pioneering smart learning lab equipped with interactive robotics kits, automated diagnostic boards, and computational logic stations.',
     type: 'group',
-    imageUrl: 'https://images.unsplash.com/photo-1581092918056-0c4c3acd3789?auto=format&fit=crop&w=1200&q=80',
+    imageUrl: aiRoboticsLabImg,
     imageUrls: [
-      'https://images.unsplash.com/photo-1581092918056-0c4c3acd3789?auto=format&fit=crop&w=1200&q=80',
-      'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1200&q=80',
-      'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1200&q=80',
+      aiRoboticsLabImg,
+      campusLibraryImg,
       'https://i.ibb.co/7xDcBy4c/IMG-20261018-WA0011.jpg',
     ],
     isActive: true,
     sortOrder: 2,
-    dateLabel: 'October 2026',
-  },
-  {
-    id: 'gal-3',
-    title: '5-Language Cultural Festival & Celebrations',
-    category: 'Celebrations',
-    description: 'Students proudly exhibiting multilingual fluency, traditional dance, calligraphy, and cultural etiquette across German, Japanese, Korean, Hindi, and English.',
-    type: 'group',
-    imageUrl: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?auto=format&fit=crop&w=1200&q=80',
-    imageUrls: [
-      'https://images.unsplash.com/photo-1523240795612-9a054b0db644?auto=format&fit=crop&w=1200&q=80',
-      'https://images.unsplash.com/photo-1577896851231-70ef18881754?auto=format&fit=crop&w=1200&q=80',
-      'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=1200&q=80',
-    ],
-    isActive: true,
-    sortOrder: 3,
-    dateLabel: 'Annual Fest',
+    dateLabel: 'Academic Wing',
   },
   {
     id: 'gal-4',
-    title: 'Inter-House Sports Champions & Athletic Meet',
+    title: 'Outdoor Athletics Track & Sports Grounds',
     category: 'Sports',
-    description: 'Sprint track races, football leagues, badminton championships, and yoga tournaments fostering sportsmanship, agility, and team camaraderie.',
-    type: 'group',
-    imageUrl: 'https://images.unsplash.com/photo-1461896836934-ffe607ba8211?auto=format&fit=crop&w=1200&q=80',
-    imageUrls: [
-      'https://images.unsplash.com/photo-1461896836934-ffe607ba8211?auto=format&fit=crop&w=1200&q=80',
-      'https://images.unsplash.com/photo-1574629810360-7efbbe195018?auto=format&fit=crop&w=1200&q=80',
-      'https://images.unsplash.com/photo-1526676037777-05a232554f77?auto=format&fit=crop&w=1200&q=80',
-    ],
+    description: 'Sprint track races, football leagues, badminton courts, and outdoor physical education surrounded by the green hills of Nirjuli.',
+    type: 'single',
+    imageUrl: campusSportsImg,
     isActive: true,
-    sortOrder: 4,
-    dateLabel: 'Sports 2026',
+    sortOrder: 3,
+    dateLabel: 'Sports Arena',
   },
   {
     id: 'gal-5',
     title: 'Modern Multilingual Knowledge Library',
     category: 'Campus Life',
-    description: 'Well-stocked encyclopedias, Asian and European literary classics, STEM research journals, and peaceful reading alcoves inspiring intellectual curiosity.',
+    description: 'Well-stocked encyclopedias, Asian and European literary classics, STEM research journals, and sunlit reading alcoves inspiring intellectual curiosity.',
     type: 'single',
-    imageUrl: 'https://images.unsplash.com/photo-1497633762265-9d179a990aa6?auto=format&fit=crop&w=1200&q=80',
+    imageUrl: campusLibraryImg,
     isActive: true,
-    sortOrder: 5,
-    dateLabel: 'Daily Campus',
+    sortOrder: 4,
+    dateLabel: 'Library Wing',
   },
 ];
 
