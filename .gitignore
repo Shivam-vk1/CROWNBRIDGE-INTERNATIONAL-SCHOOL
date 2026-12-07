@@ -9,6 +9,7 @@ coverage/
 
 # AI Studio internal artifact directories
 .aistudio/
+public/assets/aistudio/
 .vite/
 *.local
 
